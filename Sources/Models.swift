@@ -553,3 +553,104 @@ enum DateUtils {
         combine(date: Date(), time: calendar.date(from: DateComponents(hour: 9, minute: 0)) ?? Date())
     }
 }
+
+// MARK: - 侧边栏智能清单
+
+/// 侧边栏顶部的「智能清单」条目。
+/// 单独抽成枚举，一是让顺序可以由用户拖拽调整并持久化，
+/// 二是把图标 / 配色收敛到一处，避免 SidebarView 里写死一长串参数。
+enum SmartItem: String, CaseIterable, Identifiable, Hashable {
+    case today
+    case tomorrow
+    case week
+    case calendar
+    case matrix
+    case all
+    case inbox
+    case completed
+    case anniversary
+
+    var id: String { rawValue }
+
+    /// 默认顺序（用户没有自定义过时使用）
+    static var defaultOrder: [SmartItem] { allCases }
+
+    var selection: SidebarSelection {
+        switch self {
+        case .today: return .today
+        case .tomorrow: return .tomorrow
+        case .week: return .week
+        case .calendar: return .calendar
+        case .matrix: return .matrix
+        case .all: return .all
+        case .inbox: return .inbox
+        case .completed: return .completed
+        case .anniversary: return .anniversary
+        }
+    }
+
+    var title: String { selection.title }
+
+    var icon: String {
+        switch self {
+        case .today: return "star.circle.fill"
+        case .tomorrow: return "sun.max"
+        case .week: return "calendar.badge.clock"
+        case .calendar: return "calendar"
+        case .matrix: return "square.grid.2x2.fill"
+        case .all: return "tray.full"
+        case .inbox: return "tray"
+        case .completed: return "checkmark.circle"
+        case .anniversary: return "party.popper.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .today: return Theme.accent
+        case .tomorrow: return Color(hex: "F5A623")
+        case .week: return Color(hex: "9B6BDF")
+        case .calendar: return Color(hex: "00A9A5")
+        case .matrix: return Color(hex: "E8684A")
+        case .all: return Color(hex: "64748B")
+        case .inbox: return Color(hex: "6B7280")
+        case .completed: return Theme.success
+        case .anniversary: return Color(hex: "D946A8")
+        }
+    }
+}
+
+// MARK: - 外观模式
+
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max.fill"
+        case .dark: return "moon.fill"
+        }
+    }
+
+    /// nil 表示交还给系统跟随
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}

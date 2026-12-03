@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 
 // MARK: - 侧边栏
 
@@ -7,20 +9,24 @@ struct SidebarView: View {
 
     @State private var editingList: TaskList? = nil
     @State private var isCreatingList = false
+    /// 正在拖拽的智能清单 id，用于拖拽过程中的即时重排
+    @State private var draggingItem: String? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             List(selection: $store.selection) {
                 Section {
-                    smartRow(.today, icon: "star.circle.fill", color: Theme.accent, badge: store.count(for: .today), highlightBadge: store.overdueCount > 0)
-                    smartRow(.tomorrow, icon: "sun.max", color: Color(hex: "F5A623"), badge: store.count(for: .tomorrow), highlightBadge: false)
-                    smartRow(.week, icon: "calendar.badge.clock", color: Color(hex: "9B6BDF"), badge: store.count(for: .week), highlightBadge: false)
-                    smartRow(.calendar, icon: "calendar", color: Color(hex: "00A9A5"), badge: store.count(for: .calendar), highlightBadge: false)
-                    smartRow(.matrix, icon: "square.grid.2x2.fill", color: Color(hex: "E8684A"), badge: store.count(for: .matrix), highlightBadge: store.matrixCount(.q1) > 0)
-                    smartRow(.all, icon: "tray.full", color: Color(hex: "64748B"), badge: store.count(for: .all), highlightBadge: false)
-                    smartRow(.inbox, icon: "tray", color: Color(hex: "6B7280"), badge: store.count(for: .inbox), highlightBadge: false)
-                    smartRow(.completed, icon: "checkmark.circle", color: Theme.success, badge: store.count(for: .completed), highlightBadge: false)
-                    smartRow(.anniversary, icon: "party.popper.fill", color: Color(hex: "D946A8"), badge: store.count(for: .anniversary), highlightBadge: false)
+                    ForEach(store.orderedSmartItems) { item in
+                        smartRow(item)
+                            .onDrag {
+                                draggingItem = item.rawValue
+                                return NSItemProvider(object: item.rawValue as NSString)
+                            }
+                            .onDrop(of: [.text],
+                                    delegate: SidebarDropDelegate(target: item.rawValue,
+                                                                  order: $store.sidebarOrder,
+                                                                  dragging: $draggingItem))
+                    }
                 }
 
                 Section(header: sectionHeader("我的清单")) {
@@ -61,7 +67,9 @@ struct SidebarView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            .background(Theme.sidebarCanvas)
+
+            Divider().opacity(0.5)
+            settingsBar
         }
         .background(Theme.sidebarCanvas)
         .sheet(isPresented: $isCreatingList) {
@@ -72,6 +80,42 @@ struct SidebarView: View {
             ListEditorSheet(mode: .edit(list))
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.isShowingSettings) {
+            SettingsSheet()
+                .environmentObject(store)
+                .environment(\.appFontScale, store.fontScale)
+        }
+    }
+
+    // MARK: 左下角设置入口
+
+    private var settingsBar: some View {
+        HStack(spacing: 2) {
+            Button {
+                store.isShowingSettings = true
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "gearshape")
+                        .scaledFont(12, weight: .medium)
+                        .frame(width: 18)
+                    Text("设置")
+                        .scaledFont(12.5)
+                    Spacer(minLength: 0)
+                    Text(store.fontZoom.title)
+                        .scaledFont(10)
+                        .foregroundColor(Theme.faintText)
+                }
+                .foregroundColor(Theme.subtleText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SidebarBarButtonStyle())
+            .help("外观与字号设置")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Theme.sidebarCanvas)
     }
 
     // MARK: 组成
@@ -84,13 +128,21 @@ struct SidebarView: View {
             .padding(.top, 6)
     }
 
-    private func smartRow(_ sel: SidebarSelection, icon: String, color: Color, badge: Int, highlightBadge: Bool) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon)
+    private func smartRow(_ item: SmartItem) -> some View {
+        let badge = store.count(for: item.selection)
+        let highlight: Bool = {
+            switch item {
+            case .today: return store.overdueCount > 0
+            case .matrix: return store.matrixCount(.q1) > 0
+            default: return false
+            }
+        }()
+        return HStack(spacing: 9) {
+            Image(systemName: item.icon)
                 .scaledFont(12, weight: .semibold)
-                .foregroundColor(color)
+                .foregroundColor(item.color)
                 .frame(width: 18)
-            Text(sel.title)
+            Text(item.title)
                 .scaledFont(13)
                 .lineLimit(1)
             Spacer(minLength: 4)
@@ -98,12 +150,12 @@ struct SidebarView: View {
                 Text("\(badge)")
                     .scaledFont(10.5, weight: .medium)
                     .monospacedDigit()
-                    .foregroundColor(highlightBadge ? Theme.danger : Theme.faintText)
+                    .foregroundColor(highlight ? Theme.danger : Theme.faintText)
             }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
-        .tag(sel)
+        .tag(item.selection)
     }
 
     private func listRow(_ list: TaskList) -> some View {
@@ -288,5 +340,271 @@ struct ListEditorSheet: View {
             store.selection = .list(list.id)
         }
         dismiss()
+    }
+}
+
+// MARK: - 侧边栏拖拽重排
+
+struct SidebarDropDelegate: DropDelegate {
+    let target: String
+    @Binding var order: [String]
+    @Binding var dragging: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != target,
+              let from = order.firstIndex(of: dragging),
+              let to = order.firstIndex(of: target) else { return }
+        withAnimation(.easeInOut(duration: 0.16)) {
+            var next = order
+            let moved = next.remove(at: from)
+            // 删除后目标元素会前移一位时，插入点仍是 to（相当于落在它后面）
+            next.insert(moved, at: min(to, next.count))
+            order = next
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+
+    func dropExited(info: DropInfo) {
+        // 拖出单元格不做处理，保持在 dropEntered 里累积的顺序
+    }
+}
+
+// MARK: - 侧边栏按钮样式
+
+struct SidebarBarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        SidebarBarButtonBody(configuration: configuration)
+    }
+}
+
+private struct SidebarBarButtonBody: View {
+    let configuration: SidebarBarButtonStyle.Configuration
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(nsColor: .labelColor)
+                        .opacity(configuration.isPressed ? 0.14 : (hovering ? 0.07 : 0)))
+            )
+            .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - 设置面板
+
+struct SettingsSheet: View {
+    @EnvironmentObject var store: TaskStore
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var login = LaunchAtLogin.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("设置")
+                    .scaledFont(15, weight: .semibold)
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .scaledFont(15)
+                        .foregroundColor(Theme.faintText)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    appearanceBlock
+                    fontBlock
+                    Divider()
+                    startupBlock
+                    dataBlock
+                }
+                .padding(20)
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(14)
+        }
+        .frame(width: 400, height: 588)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            login.refresh()
+        }
+    }
+
+    // MARK: 外观
+
+    private var appearanceBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            blockTitle("外观")
+            HStack(spacing: 8) {
+                ForEach(AppearanceMode.allCases) { mode in
+                    let active = store.appearance == mode
+                    Button {
+                        store.appearance = mode
+                    } label: {
+                        VStack(spacing: 7) {
+                            Image(systemName: mode.icon)
+                                .scaledFont(15, weight: .regular)
+                            Text(mode.title)
+                                .scaledFont(11)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(active ? Theme.accent.opacity(0.14)
+                                             : Color(nsColor: .controlBackgroundColor))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(active ? Theme.accent : Theme.divider.opacity(0.8),
+                                              lineWidth: active ? 1.4 : 0.8)
+                        )
+                        .foregroundColor(active ? Theme.accent : Color(nsColor: .labelColor))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: 字号
+
+    private var fontBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                blockTitle("字体大小")
+                Spacer()
+                Text("\(Int((store.fontScale * 100).rounded()))%")
+                    .scaledFont(11, weight: .medium)
+                    .monospacedDigit()
+                    .foregroundColor(Theme.subtleText)
+            }
+
+            Slider(value: Binding(
+                get: { Double(store.fontZoom.rawValue) },
+                set: { value in
+                    store.setFontZoom(FontZoom(rawValue: Int(value.rounded())) ?? .standard)
+                }
+            ), in: 0...Double(FontZoom.allCases.count - 1), step: 1)
+
+            HStack(spacing: 0) {
+                ForEach(FontZoom.allCases) { zoom in
+                    Text(zoom.title)
+                        .scaledFont(9.5)
+                        .foregroundColor(store.fontZoom == zoom ? Theme.accent : Theme.faintText)
+                    if zoom != FontZoom.allCases.last { Spacer(minLength: 0) }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .scaledFont(13)
+                        .foregroundColor(Theme.success)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("整理这周的工作笔记")
+                            .scaledFont(13)
+                        Text("今天 18:00 · 工作")
+                            .scaledFont(10.5)
+                            .foregroundColor(Theme.subtleText)
+                    }
+                    Spacer(minLength: 0)
+                }
+                Text("上面这行就是列表里的实际字号，拖动滑块即可预览。")
+                    .scaledFont(9.5)
+                    .foregroundColor(Theme.faintText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+        }
+    }
+
+    // MARK: 启动
+
+    private var startupBlock: some View {
+        Toggle(isOn: Binding(
+            get: { login.isEnabled },
+            set: { newValue in
+                _ = login.setEnabled(newValue)
+                login.refresh()
+                if let msg = login.lastMessage {
+                    store.showToast(msg)
+                }
+            }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("登录时自动打开")
+                    .scaledFont(12)
+                Text("下次登录 macOS 后自动启动熊猫清单")
+                    .scaledFont(10)
+                    .foregroundColor(Theme.faintText)
+            }
+        }
+        .toggleStyle(.switch)
+    }
+
+    // MARK: 数据
+
+    private var dataBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            blockTitle("数据")
+            HStack(spacing: 7) {
+                Image(systemName: "folder")
+                    .scaledFont(11)
+                    .foregroundColor(Theme.subtleText)
+                Text(store.storeDirectoryURL.path)
+                    .scaledFont(10)
+                    .foregroundColor(Theme.subtleText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Button("在 Finder 中显示") {
+                    NSWorkspace.shared.selectFile(nil,
+                                                  inFileViewerRootedAtPath: store.storeDirectoryURL.path)
+                }
+                .buttonStyle(.link)
+                .scaledFont(10.5)
+            }
+            Text("任务、清单、纪念日与偏好设置都存在本机这个文件夹里，不上传任何服务器。")
+                .scaledFont(9.5)
+                .foregroundColor(Theme.faintText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func blockTitle(_ text: String) -> some View {
+        Text(text)
+            .scaledFont(12, weight: .semibold)
+            .foregroundColor(Color(nsColor: .labelColor))
     }
 }

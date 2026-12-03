@@ -26,9 +26,13 @@ final class ShotRunner: NSObject, NSApplicationDelegate {
     private var winHeight: Double = 740
     /// 渲染用的字号倍率，渲染结束会还原，避免污染真实 store.json
     private var originalScale: CGFloat = 1
+    /// 渲染前的外观，结束同样还原
+    private var originalAppearance: AppearanceMode = .system
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--dark") {
+            originalAppearance = store.appearance
+            store.appearance = .dark
             NSApp.appearance = NSAppearance(named: .darkAqua)
         }
         // 可选：--width 1240 --height 780，用于在指定窗口尺寸下校验布局
@@ -101,6 +105,7 @@ final class ShotRunner: NSObject, NSApplicationDelegate {
     private func showNext() {
         guard index < scenes.count else {
             store.fontScale = originalScale
+            store.appearance = originalAppearance
             store.saveNow()
             NSApp.terminate(nil)
             return

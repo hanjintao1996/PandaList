@@ -27,8 +27,43 @@ final class TaskStore: ObservableObject {
     @Published var toast: String? = nil
     @Published var isSidebarVisible: Bool = true
     @Published var isDetailVisible: Bool = true
+    /// 设置面板开关（侧边栏左下角按钮与 ⌘, 菜单共用）
+    @Published var isShowingSettings: Bool = false
     /// 界面字号倍率（跟随 FontZoom 档位），持久化到 store.json
     @Published var fontScale: CGFloat = FontZoom.standard.scale { didSet { scheduleSave() } }
+
+    /// 外观模式：跟随系统 / 浅色 / 深色
+    @Published var appearance: AppearanceMode = .system {
+        didSet {
+            applyAppearance()
+            scheduleSave()
+        }
+    }
+
+    /// 侧边栏智能清单的顺序（存 SmartItem 的 rawValue）。
+    /// 用字符串数组而不是枚举数组，便于将来增删条目时旧数据仍能解码。
+    @Published var sidebarOrder: [String] = SmartItem.defaultOrder.map(\.rawValue) {
+        didSet { scheduleSave() }
+    }
+
+    /// 按用户拖拽后的顺序返回智能清单；新版本新增的条目自动补在末尾
+    var orderedSmartItems: [SmartItem] {
+        var items = sidebarOrder.compactMap { SmartItem(rawValue: $0) }
+        for item in SmartItem.allCases where !items.contains(item) {
+            items.append(item)
+        }
+        return items
+    }
+
+    /// 把外观设置同步到 AppKit（影响窗口标题栏、侧边栏材质与系统控件配色）
+    func applyAppearance() {
+        // load() 在 NSApplication 建立之前就会跑，此时 NSApp 为 nil，跳过即可
+        guard let app = NSApp else { return }
+        app.appearance = appearance.nsAppearance
+    }
+
+    /// 数据目录（设置面板里「在 Finder 中显示」用）
+    var storeDirectoryURL: URL { storeURL.deletingLastPathComponent() }
 
     var fontZoom: FontZoom { FontZoom.nearest(to: fontScale) }
 
@@ -78,6 +113,8 @@ final class TaskStore: ObservableObject {
         /// 旧版本文件里没有这个字段，用可选保证向后兼容
         var fontScale: Double?
         var anniversaries: [Anniversary]?
+        var sidebarOrder: [String]?
+        var appearance: String?
     }
 
     func load() {
@@ -94,6 +131,8 @@ final class TaskStore: ObservableObject {
         fontScale = snapshot.fontScale.map { CGFloat($0) } ?? FontZoom.standard.scale
         // 旧版本文件没有纪念日字段：给几个示例，避免首次进入是空白页
         anniversaries = snapshot.anniversaries ?? TaskStore.defaultAnniversaries()
+        sidebarOrder = snapshot.sidebarOrder ?? SmartItem.defaultOrder.map(\.rawValue)
+        appearance = snapshot.appearance.flatMap { AppearanceMode(rawValue: $0) } ?? .system
         if !lists.contains(where: { $0.isInbox }) {
             lists.insert(TaskList(id: TaskList.inboxID, name: "收集箱", colorHex: "6B7280", icon: "tray", isInbox: true), at: 0)
         }
@@ -120,7 +159,9 @@ final class TaskStore: ObservableObject {
         let snapshot = Snapshot(tasks: tasks,
                                 lists: lists,
                                 fontScale: Double(fontScale),
-                                anniversaries: anniversaries)
+                                anniversaries: anniversaries,
+                                sidebarOrder: sidebarOrder,
+                                appearance: appearance.rawValue)
         guard let data = try? JSONEncoder.iso.encode(snapshot) else { return }
         try? data.write(to: storeURL, options: .atomic)
     }

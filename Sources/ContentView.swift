@@ -46,6 +46,8 @@ struct ContentView: View {
                minHeight: Theme.minWindowHeight(store.fontScale))
         .environment(\.appFontScale, store.fontScale)
         .overlay(alignment: .bottom) { toastOverlay }
+        .onAppear { store.applyAppearance() }
+        .onChange(of: store.appearance) { _ in store.applyAppearance() }
         .onChange(of: store.newListToken) { _ in isCreatingList = true }
         .sheet(isPresented: $isCreatingList) {
             ListEditorSheet(mode: .create)
@@ -229,6 +231,13 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(after: .appInfo) {
+            Button("设置…") {
+                store.isShowingSettings = true
+            }
+            .keyboardShortcut(",", modifiers: .command)
+
+            Divider()
+
             Toggle("登录时自动打开", isOn: Binding(
                 get: { login.isEnabled },
                 set: { newValue in
@@ -254,6 +263,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.appearance = nil
+        // 外观由 TaskStore.appearance 统一控制，见 ContentView.onAppear
     }
 }
