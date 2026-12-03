@@ -97,6 +97,15 @@ final class TaskStore: ObservableObject {
         if !lists.contains(where: { $0.isInbox }) {
             lists.insert(TaskList(id: TaskList.inboxID, name: "收集箱", colorHex: "6B7280", icon: "tray", isInbox: true), at: 0)
         }
+
+        // 早期版本把 emoji 存进图标字段，统一迁移成矢量图标
+        for i in lists.indices {
+            lists[i].icon = IconMigrator.normalize(lists[i].icon, fallback: "list.bullet")
+        }
+        for i in anniversaries.indices {
+            anniversaries[i].symbol = IconMigrator.normalize(anniversaries[i].symbol,
+                                                             fallback: Theme.anniversarySymbols[0])
+        }
     }
 
     private func scheduleSave() {
@@ -133,23 +142,23 @@ final class TaskStore: ObservableObject {
         if let d = cal.date(from: DateComponents(year: 2024, month: 8, day: 21)) {
             items.append(Anniversary(title: "恋爱纪念日", kind: .solar, date: d,
                                      note: "在一起的第一天",
-                                     colorHex: "E8684A", symbol: "❤️"))
+                                     colorHex: "E8684A", symbol: "heart.fill"))
         }
         // 农历纪念日：妈妈生日（农历十月十九）
         if let d = cal.date(from: DateComponents(year: 2027, month: 11, day: 16)) {
             items.append(Anniversary(title: "妈妈生日", kind: .lunar, date: d,
-                                     colorHex: "D946A8", symbol: "🎂"))
+                                     colorHex: "D946A8", symbol: "birthday.cake.fill"))
         }
         // 农历纪念日：阅读计划启动（农历二月廿五）
         if let d = cal.date(from: DateComponents(year: 2027, month: 4, day: 1)) {
             items.append(Anniversary(title: "新年阅读计划", kind: .lunar, date: d,
                                      note: "每年复盘一次读书清单",
-                                     colorHex: "4B74F5", symbol: "📚"))
+                                     colorHex: "4B74F5", symbol: "book.fill"))
         }
         // 一次性倒数：旅行
         if let d = cal.date(from: DateComponents(year: 2026, month: 12, day: 31)) {
             items.append(Anniversary(title: "跨年旅行", kind: .solar, date: d, isYearly: false,
-                                     note: "北海道", colorHex: "00A9A5", symbol: "✈️"))
+                                     note: "北海道", colorHex: "00A9A5", symbol: "airplane"))
         }
         return items
     }

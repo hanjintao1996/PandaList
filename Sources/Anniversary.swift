@@ -26,7 +26,7 @@ struct Anniversary: Identifiable, Codable, Hashable {
     var isYearly: Bool = true
     var note: String = ""
     var colorHex: String = "E8684A"
-    var symbol: String = "🎂"
+    var symbol: String = "birthday.cake.fill"
     var createdAt: Date = Date()
 
     var color: Color { Color(hex: colorHex) }
@@ -154,5 +154,8 @@ extension Theme {
     static let anniversaryPalette = ["E8684A", "9B6BDF", "4B74F5", "2BB673",
                                      "D946A8", "F5A623", "00A9A5", "64748B"]
 
-    static let anniversarySymbols = ["🎂", "🎉", "💐", "❤️", "🎓", "✈️", "🏠", "🐼", "🍰", "🌟"]
+    /// 纪念日图标：全部使用矢量图形，不再用 emoji
+    static let anniversarySymbols = ["birthday.cake.fill", "party.popper.fill", "leaf.fill",
+                                     "heart.fill", "graduationcap.fill", "airplane",
+                                     "house.fill", "pawprint.fill", "fork.knife", "star.fill"]
 }

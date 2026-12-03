@@ -93,7 +93,7 @@ struct AnniversaryView: View {
 
     private var emptyState: some View {
         VStack(spacing: 12) {
-            Text("🎉").scaledFont(34)
+            EmptyStateIcon(name: "party.popper.fill", size: 28, tint: Color(hex: "D946A8"))
             Text("还没有纪念日")
                 .scaledFont(14, weight: .semibold)
                 .foregroundColor(Color(nsColor: .labelColor))
@@ -171,7 +171,7 @@ struct AnniversaryCard: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 5) {
-                    Text(item.symbol).scaledFont(13)
+                    AnniversaryBadge(name: item.symbol, size: 10)
                     Text(item.title)
                         .scaledFont(11.5, weight: .semibold)
                         .foregroundColor(.white.opacity(0.96))
@@ -372,8 +372,9 @@ struct AnniversaryEditor: View {
                 field("图标") {
                     HStack(spacing: 6) {
                         ForEach(Theme.anniversarySymbols, id: \.self) { s in
-                            Text(s)
-                                .scaledFont(13)
+                            Image(systemName: s)
+                                .scaledFont(12, weight: .medium)
+                                .foregroundColor(symbol == s ? Color(hex: colorHex) : Theme.subtleText)
                                 .frame(width: 22, height: 22)
                                 .background(
                                     RoundedRectangle(cornerRadius: 5)
@@ -454,7 +455,7 @@ struct AnniversaryEditor: View {
         date = original.date
         isYearly = original.isYearly
         colorHex = original.colorHex
-        symbol = original.symbol
+        symbol = IconMigrator.normalize(original.symbol, fallback: Theme.anniversarySymbols[0])
         note = original.note
         if let md = AnniversaryUtils.lunarComponents(of: original.date) {
             lunarMonth = md.month
