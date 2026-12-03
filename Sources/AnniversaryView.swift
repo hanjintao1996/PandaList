@@ -1,0 +1,514 @@
+import SwiftUI
+
+// MARK: - 纪念日视图
+
+struct AnniversaryView: View {
+    @EnvironmentObject var store: TaskStore
+
+    @State private var editingItem: Anniversary? = nil
+    @State private var isCreating = false
+
+    var body: some View {
+        ScrollView {
+            if store.anniversaries.isEmpty {
+                emptyState
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 196, maximum: 320), spacing: 12)],
+                          spacing: 12) {
+                    ForEach(visibleItems) { item in
+                        AnniversaryCard(item: item,
+                                        days: AnniversaryUtils.daysRemaining(item),
+                                        next: AnniversaryUtils.nextOccurrence(of: item))
+                            .onTapGesture { editingItem = item }
+                            .contextMenu {
+                                Button("编辑") { editingItem = item }
+                                if item.isYearly {
+                                    Button("复制一个") {
+                                        var copy = item
+                                        copy.id = UUID()
+                                        copy.title = item.title + "（副本）"
+                                        copy.createdAt = Date()
+                                        store.addAnniversary(copy)
+                                    }
+                                }
+                                Divider()
+                                Button("删除", role: .destructive) {
+                                    store.deleteAnniversary(item.id)
+                                    store.showToast("已删除「\(item.title)」")
+                                }
+                            }
+                    }
+
+                    addCard
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
+            }
+        }
+        .sheet(item: $editingItem) { item in
+            AnniversaryEditor(original: item, isNew: false)
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $isCreating) {
+            AnniversaryEditor(original: Anniversary(title: "", date: Date()), isNew: true)
+                .environmentObject(store)
+        }
+        .onChange(of: store.newAnniversaryToken) { _ in isCreating = true }
+    }
+
+    /// 支持顶部搜索框按名称 / 备注过滤
+    private var visibleItems: [Anniversary] {
+        let key = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return store.sortedAnniversaries }
+        return store.sortedAnniversaries.filter {
+            $0.title.lowercased().contains(key) || $0.note.lowercased().contains(key)
+        }
+    }
+
+    private var addCard: some View {
+        Button {
+            isCreating = true
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .scaledFont(15, weight: .medium)
+                Text("新建纪念日")
+                    .scaledFont(11.5, weight: .medium)
+            }
+            .foregroundColor(Theme.subtleText)
+            .frame(maxWidth: .infinity, minHeight: 148)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(nsColor: .labelColor).opacity(0.035))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.divider.opacity(0.5),
+                                  style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Text("🎉").scaledFont(34)
+            Text("还没有纪念日")
+                .scaledFont(14, weight: .semibold)
+                .foregroundColor(Color(nsColor: .labelColor))
+            Text("把生日、纪念日、倒数日记下来，随时看还有多少天")
+                .scaledFont(11.5)
+                .foregroundColor(Theme.subtleText)
+                .multilineTextAlignment(.center)
+            Button {
+                isCreating = true
+            } label: {
+                Text("新建纪念日")
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Theme.accent))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 70)
+    }
+}
+
+// MARK: - 纪念日卡片
+
+struct AnniversaryCard: View {
+    let item: Anniversary
+    let days: Int
+    let next: Date
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// 深色界面下压暗一点，避免整片卡片过亮、抢视线
+    private var gradientTop: Color {
+        item.color.opacity(colorScheme == .dark ? 0.76 : 0.95)
+    }
+
+    private var gradientBottom: Color {
+        item.color.opacity(colorScheme == .dark ? 0.40 : 0.52)
+    }
+
+    private var isToday: Bool { days == 0 }
+    private var isPast: Bool { days < 0 }
+
+    /// 主说明只放公历日期，农历信息放到下面一行，避免窄卡片里被截断
+    private var caption: String {
+        let solar = AnniversaryUtils.solarString(next)
+        if isPast { return "已经过去 \(abs(days)) 天 · \(solar)" }
+        if isToday { return "\(solar) · 就是今天" }
+        return "距离 \(solar) 还有"
+    }
+
+    private var lunarLine: String? {
+        guard item.kind == .lunar, let md = AnniversaryUtils.lunarComponents(of: next) else { return nil }
+        return "农历 \(AnniversaryUtils.lunarText(month: md.month, day: md.day))"
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [gradientTop, gradientBottom],
+                           startPoint: .topLeading,
+                           endPoint: .bottomTrailing)
+
+            // 装饰圆，避免纯色块显得空
+            Circle()
+                .fill(Color.white.opacity(0.09))
+                .frame(width: 132, height: 132)
+                .offset(x: 62, y: 44)
+            Circle()
+                .fill(Color.white.opacity(0.06))
+                .frame(width: 78, height: 78)
+                .offset(x: -74, y: -46)
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    Text(item.symbol).scaledFont(13)
+                    Text(item.title)
+                        .scaledFont(11.5, weight: .semibold)
+                        .foregroundColor(.white.opacity(0.96))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if item.kind == .lunar {
+                        Text("农历")
+                            .scaledFont(8.5, weight: .medium)
+                            .foregroundColor(.white.opacity(0.9))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.white.opacity(0.22)))
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(isToday ? "今天" : AnniversaryUtils.primaryValue(days: days))
+                        .scaledFont(isToday ? 26 : 34, weight: .bold, design: .rounded)
+                        .monospacedDigit()
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    if !isToday {
+                        Text("天")
+                            .scaledFont(12, weight: .medium)
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                    Spacer(minLength: 0)
+                    if let hint = AnniversaryUtils.weekHint(days: days), !isToday {
+                        Text(hint)
+                            .scaledFont(9, weight: .medium)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .foregroundColor(.white.opacity(0.82))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.white.opacity(0.18)))
+                    }
+                }
+
+                Text(caption)
+                    .scaledFont(9.5)
+                    .foregroundColor(.white.opacity(0.85))
+                    .lineLimit(1)
+                    .padding(.top, 2)
+
+                if let lunar = lunarLine {
+                    Text(lunar)
+                        .scaledFont(9)
+                        .foregroundColor(.white.opacity(0.66))
+                        .lineLimit(1)
+                        .padding(.top, 1)
+                } else if !item.note.isEmpty {
+                    Text(item.note)
+                        .scaledFont(9)
+                        .foregroundColor(.white.opacity(0.66))
+                        .lineLimit(1)
+                        .padding(.top, 1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+        .frame(maxWidth: .infinity, minHeight: 148)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+        )
+        .shadow(color: item.color.opacity(0.22), radius: 6, y: 2)
+        .contentShape(Rectangle())
+        .help("\(item.title) · \(caption)")
+    }
+}
+
+// MARK: - 新建 / 编辑面板
+
+struct AnniversaryEditor: View {
+    @EnvironmentObject var store: TaskStore
+    @Environment(\.dismiss) private var dismiss
+
+    let original: Anniversary
+    let isNew: Bool
+
+    @State private var title: String = ""
+    @State private var kind: AnniversaryKind = .solar
+    @State private var date: Date = Date()
+    @State private var isYearly: Bool = true
+    @State private var colorHex: String = Theme.anniversaryPalette[0]
+    @State private var symbol: String = Theme.anniversarySymbols[0]
+    @State private var note: String = ""
+
+    @State private var lunarMonth: Int = 1
+    @State private var lunarDay: Int = 1
+
+    @FocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(isNew ? "新建纪念日" : "编辑纪念日")
+                    .scaledFont(14, weight: .semibold)
+                Spacer()
+            }
+            .padding(.bottom, 12)
+
+            VStack(alignment: .leading, spacing: 11) {
+                field("名称") {
+                    TextField("例如：妈妈生日、恋爱纪念日", text: $title)
+                        .textFieldStyle(.plain)
+                        .scaledFont(12.5)
+                        .focused($titleFocused)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(inputBackground)
+                }
+
+                field("日期类型") {
+                    Picker("", selection: $kind) {
+                        ForEach(AnniversaryKind.allCases) { k in
+                            Text(k.title).tag(k)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 180)
+                    .onChange(of: kind) { _ in syncDateFromKind() }
+                }
+
+                if kind == .solar {
+                    field("日期") {
+                        DatePicker("", selection: $date, displayedComponents: [.date])
+                            .labelsHidden()
+                            .datePickerStyle(.compact)
+                            .environment(\.locale, Locale(identifier: "zh_CN"))
+                    }
+                } else {
+                    field("农历") {
+                        HStack(spacing: 8) {
+                            Picker("", selection: $lunarMonth) {
+                                ForEach(1...12, id: \.self) { m in
+                                    Text(AnniversaryUtils.lunarMonthNames[m - 1]).tag(m)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 92)
+                            .onChange(of: lunarMonth) { _ in syncDateFromLunar() }
+
+                            Picker("", selection: $lunarDay) {
+                                ForEach(1...30, id: \.self) { d in
+                                    Text(AnniversaryUtils.lunarDayNames[d - 1]).tag(d)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 78)
+                            .onChange(of: lunarDay) { _ in syncDateFromLunar() }
+
+                            Spacer(minLength: 0)
+
+                            Text("≈ \(AnniversaryUtils.solarString(nextOccurrence))")
+                                .scaledFont(10)
+                                .foregroundColor(Theme.faintText)
+                        }
+                    }
+                }
+
+                field("重复") {
+                    HStack(spacing: 8) {
+                        Picker("", selection: $isYearly) {
+                            Text("每年重复").tag(true)
+                            Text("仅此一次").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 180)
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                field("颜色") {
+                    HStack(spacing: 7) {
+                        ForEach(Theme.anniversaryPalette, id: \.self) { hex in
+                            Circle()
+                                .fill(Color(hex: hex))
+                                .frame(width: 17, height: 17)
+                                .overlay(
+                                    Circle().strokeBorder(Color(nsColor: .labelColor).opacity(colorHex == hex ? 0.55 : 0),
+                                                          lineWidth: 1.6)
+                                )
+                                .onTapGesture { colorHex = hex }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                field("图标") {
+                    HStack(spacing: 6) {
+                        ForEach(Theme.anniversarySymbols, id: \.self) { s in
+                            Text(s)
+                                .scaledFont(13)
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .fill(Color(nsColor: .labelColor).opacity(symbol == s ? 0.12 : 0))
+                                )
+                                .onTapGesture { symbol = s }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                field("备注") {
+                    TextField("可选", text: $note)
+                        .textFieldStyle(.plain)
+                        .scaledFont(12)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(inputBackground)
+                }
+            }
+
+            Divider().padding(.vertical, 12)
+
+            HStack(spacing: 8) {
+                if !isNew {
+                    Button("删除") {
+                        store.deleteAnniversary(original.id)
+                        dismiss()
+                    }
+                    .buttonStyle(.plain)
+                    .scaledFont(11.5)
+                    .foregroundColor(Theme.danger)
+                }
+                Spacer()
+                Button("取消") { dismiss() }
+                    .buttonStyle(.plain)
+                    .scaledFont(12)
+                    .foregroundColor(Theme.subtleText)
+                Button(isNew ? "创建" : "保存") { save() }
+                    .buttonStyle(.plain)
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(canSave ? Theme.accent : Theme.accent.opacity(0.4)))
+                    .disabled(!canSave)
+            }
+        }
+        .padding(18)
+        .frame(width: 392)
+        .onAppear(perform: loadState)
+    }
+
+    // MARK: 状态
+
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var inputBackground: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color(nsColor: .labelColor).opacity(0.05))
+    }
+
+    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(label)
+                .scaledFont(11.5)
+                .foregroundColor(Theme.subtleText)
+                .frame(width: 58, alignment: .leading)
+            content()
+        }
+    }
+
+    private func loadState() {
+        title = original.title
+        kind = original.kind
+        date = original.date
+        isYearly = original.isYearly
+        colorHex = original.colorHex
+        symbol = original.symbol
+        note = original.note
+        if let md = AnniversaryUtils.lunarComponents(of: original.date) {
+            lunarMonth = md.month
+            lunarDay = md.day
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { titleFocused = true }
+    }
+
+    private func syncDateFromKind() {
+        if kind == .lunar, let md = AnniversaryUtils.lunarComponents(of: date) {
+            lunarMonth = md.month
+            lunarDay = md.day
+        }
+    }
+
+    private func syncDateFromLunar() {
+        date = nextOccurrence
+    }
+
+    /// 用当前农历月日找到今年对应的公历日期
+    private var nextOccurrence: Date {
+        let cal = Calendar.current
+        let year = cal.component(.year, from: Date())
+        var start = cal.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date()
+        // 从今年 1 月 1 日起向后找农历月日匹配的那天
+        for _ in 0..<400 {
+            if let md = AnniversaryUtils.lunarComponents(of: start),
+               md.month == lunarMonth, md.day == lunarDay {
+                return start
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: start) else { break }
+            start = next
+        }
+        return date
+    }
+
+    private func save() {
+        var item = original
+        item.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.kind = kind
+        item.date = kind == .lunar ? nextOccurrence : date
+        item.isYearly = isYearly
+        item.colorHex = colorHex
+        item.symbol = symbol
+        item.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isNew {
+            item.id = UUID()
+            item.createdAt = Date()
+            store.addAnniversary(item)
+            store.showToast("已创建「\(item.title)」")
+        } else {
+            store.updateAnniversary(item)
+            store.showToast("已保存")
+        }
+        dismiss()
+    }
+}

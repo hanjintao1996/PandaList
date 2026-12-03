@@ -1,0 +1,824 @@
+import Foundation
+import SwiftUI
+import AppKit
+
+// MARK: - 数据仓库
+
+final class TaskStore: ObservableObject {
+
+    // 数据
+    @Published var tasks: [TodoTask] = [] { didSet { scheduleSave() } }
+    @Published var lists: [TaskList] = [] { didSet { scheduleSave() } }
+    @Published var anniversaries: [Anniversary] = [] { didSet { scheduleSave() } }
+
+    // 界面状态
+    @Published var selection: SidebarSelection = .matrix
+    @Published var selectedTaskID: UUID?
+    @Published var searchText: String = ""
+    @Published var sortMode: SortMode = .dueDate
+    @Published var groupMode: GroupMode = .none
+    @Published var showCompleted: Bool = false
+    @Published var searchFocusToken: Int = 0
+    @Published var newTaskToken: Int = 0
+    @Published var newListToken: Int = 0
+    @Published var newAnniversaryToken: Int = 0
+    /// 日历当前展示的月份（锚点日期）
+    @Published var calendarMonth: Date = Date()
+    @Published var toast: String? = nil
+    @Published var isSidebarVisible: Bool = true
+    @Published var isDetailVisible: Bool = true
+    /// 界面字号倍率（跟随 FontZoom 档位），持久化到 store.json
+    @Published var fontScale: CGFloat = FontZoom.standard.scale { didSet { scheduleSave() } }
+
+    var fontZoom: FontZoom { FontZoom.nearest(to: fontScale) }
+
+    func setFontZoom(_ zoom: FontZoom) {
+        guard zoom.scale != fontScale else { return }
+        fontScale = zoom.scale
+        showToast("字号：\(zoom.title)（\(Int((zoom.scale * 100).rounded()))%）")
+    }
+
+    func stepFontZoom(_ delta: Int) {
+        let index = fontZoom.rawValue + delta
+        guard let zoom = FontZoom(rawValue: min(max(index, 0), FontZoom.allCases.count - 1)) else { return }
+        setFontZoom(zoom)
+    }
+
+    private var saveWorkItem: DispatchWorkItem?
+    private let storeURL: URL
+    private var isLoading = false
+
+    // MARK: 初始化
+
+    init() {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        // 截图 / 测试时可用环境变量指定独立的数据目录，避免污染真实数据
+        let override = ProcessInfo.processInfo.environment["PANDALIST_STORE_DIR"]
+        let dir = override.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? base.appendingPathComponent("PandaList", isDirectory: true)
+        if override == nil {
+            // 从旧版本（轻清单 / TickLite）迁移数据，只在首次启动且新目录不存在时执行
+            let legacy = base.appendingPathComponent("TickLite", isDirectory: true)
+            if !fm.fileExists(atPath: dir.path), fm.fileExists(atPath: legacy.path) {
+                try? fm.moveItem(at: legacy, to: dir)
+            }
+        }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        storeURL = dir.appendingPathComponent("store.json")
+        load()
+    }
+
+    // MARK: 持久化
+
+    private struct Snapshot: Codable {
+        var tasks: [TodoTask]
+        var lists: [TaskList]
+        /// 旧版本文件里没有这个字段，用可选保证向后兼容
+        var fontScale: Double?
+        var anniversaries: [Anniversary]?
+    }
+
+    func load() {
+        isLoading = true
+        defer { isLoading = false }
+
+        guard let data = try? Data(contentsOf: storeURL),
+              let snapshot = try? JSONDecoder.iso.decode(Snapshot.self, from: data) else {
+            seed()
+            return
+        }
+        tasks = snapshot.tasks
+        lists = snapshot.lists.isEmpty ? TaskStore.defaultLists() : snapshot.lists
+        fontScale = snapshot.fontScale.map { CGFloat($0) } ?? FontZoom.standard.scale
+        // 旧版本文件没有纪念日字段：给几个示例，避免首次进入是空白页
+        anniversaries = snapshot.anniversaries ?? TaskStore.defaultAnniversaries()
+        if !lists.contains(where: { $0.isInbox }) {
+            lists.insert(TaskList(id: TaskList.inboxID, name: "收集箱", colorHex: "6B7280", icon: "tray", isInbox: true), at: 0)
+        }
+    }
+
+    private func scheduleSave() {
+        guard !isLoading else { return }
+        saveWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.saveNow() }
+        saveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    func saveNow() {
+        let snapshot = Snapshot(tasks: tasks,
+                                lists: lists,
+                                fontScale: Double(fontScale),
+                                anniversaries: anniversaries)
+        guard let data = try? JSONEncoder.iso.encode(snapshot) else { return }
+        try? data.write(to: storeURL, options: .atomic)
+    }
+
+    private static func defaultLists() -> [TaskList] {
+        [
+            TaskList(id: TaskList.inboxID, name: "收集箱", colorHex: "6B7280", icon: "tray", isInbox: true),
+            TaskList(name: "工作", colorHex: "4B74F5", icon: "briefcase"),
+            TaskList(name: "生活", colorHex: "2BB673", icon: "house"),
+            TaskList(name: "学习", colorHex: "9B6BDF", icon: "book")
+        ]
+    }
+
+    static func defaultAnniversaries() -> [Anniversary] {
+        let cal = Calendar.current
+        var items: [Anniversary] = []
+
+        // 公历纪念日：恋爱纪念日
+        if let d = cal.date(from: DateComponents(year: 2024, month: 8, day: 21)) {
+            items.append(Anniversary(title: "恋爱纪念日", kind: .solar, date: d,
+                                     note: "在一起的第一天",
+                                     colorHex: "E8684A", symbol: "❤️"))
+        }
+        // 农历纪念日：妈妈生日（农历十月十九）
+        if let d = cal.date(from: DateComponents(year: 2027, month: 11, day: 16)) {
+            items.append(Anniversary(title: "妈妈生日", kind: .lunar, date: d,
+                                     colorHex: "D946A8", symbol: "🎂"))
+        }
+        // 农历纪念日：阅读计划启动（农历二月廿五）
+        if let d = cal.date(from: DateComponents(year: 2027, month: 4, day: 1)) {
+            items.append(Anniversary(title: "新年阅读计划", kind: .lunar, date: d,
+                                     note: "每年复盘一次读书清单",
+                                     colorHex: "4B74F5", symbol: "📚"))
+        }
+        // 一次性倒数：旅行
+        if let d = cal.date(from: DateComponents(year: 2026, month: 12, day: 31)) {
+            items.append(Anniversary(title: "跨年旅行", kind: .solar, date: d, isYearly: false,
+                                     note: "北海道", colorHex: "00A9A5", symbol: "✈️"))
+        }
+        return items
+    }
+
+    // MARK: - 纪念日
+
+    func addAnniversary(_ item: Anniversary) {
+        anniversaries.append(item)
+    }
+
+    func updateAnniversary(_ item: Anniversary) {
+        guard let idx = anniversaries.firstIndex(where: { $0.id == item.id }) else { return }
+        anniversaries[idx] = item
+    }
+
+    func deleteAnniversary(_ id: UUID) {
+        anniversaries.removeAll { $0.id == id }
+    }
+
+    /// 按剩余天数排序（已过期的排在最后）
+    var sortedAnniversaries: [Anniversary] {
+        anniversaries.sorted { a, b in
+            let da = AnniversaryUtils.daysRemaining(a)
+            let db = AnniversaryUtils.daysRemaining(b)
+            let pa = da >= 0
+            let pb = db >= 0
+            if pa != pb { return pa }
+            return pa ? da < db : da > db
+        }
+    }
+
+    /// 最近的一个纪念日（用于侧边栏徽标与副标题）
+    var upcomingAnniversary: (item: Anniversary, days: Int)? {
+        guard let first = sortedAnniversaries.first else { return nil }
+        return (first, AnniversaryUtils.daysRemaining(first))
+    }
+
+    // MARK: - 日历
+
+    /// 某一天的任务（含已完成，已完成的排在后面）
+    func tasks(on day: Date) -> [TodoTask] {
+        let cal = Calendar.current
+        return tasks
+            .filter { t in
+                guard let due = t.dueDate else { return false }
+                return cal.isDate(due, inSameDayAs: day)
+            }
+            .sorted { a, b in
+                if a.isCompleted != b.isCompleted { return !a.isCompleted }
+                return (a.dueDate ?? .distantPast) < (b.dueDate ?? .distantPast)
+            }
+    }
+
+    /// 区间内按天分组，避免日历逐格扫描全量任务
+    func tasksByDay(from start: Date, days: Int) -> [Date: [TodoTask]] {
+        let cal = Calendar.current
+        var map: [Date: [TodoTask]] = [:]
+        guard let end = cal.date(byAdding: .day, value: days, to: start) else { return map }
+        for t in tasks {
+            guard let due = t.dueDate, due >= start, due < end else { continue }
+            let key = cal.startOfDay(for: due)
+            map[key, default: []].append(t)
+        }
+        for key in map.keys {
+            map[key]?.sort { a, b in
+                if a.isCompleted != b.isCompleted { return !a.isCompleted }
+                return (a.dueDate ?? .distantPast) < (b.dueDate ?? .distantPast)
+            }
+        }
+        return map
+    }
+
+    /// 某月（含跨月补齐）的任务数量，用于侧边栏徽标
+    func monthlyTaskCount(for month: Date) -> Int {
+        let cal = Calendar.current
+        return tasks.filter { t in
+            guard !t.isCompleted, let due = t.dueDate else { return false }
+            return cal.isDate(due, equalTo: month, toGranularity: .month)
+        }.count
+    }
+
+    private func seed() {
+        lists = TaskStore.defaultLists()
+        anniversaries = TaskStore.defaultAnniversaries()
+        let work = lists[1].id
+        let life = lists[2].id
+        let study = lists[3].id
+
+        let today9 = DateUtils.combine(date: Date(), time: Calendar.current.date(from: DateComponents(hour: 9, minute: 30)) ?? Date())
+        let today14 = DateUtils.combine(date: Date(), time: Calendar.current.date(from: DateComponents(hour: 14, minute: 0)) ?? Date())
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+
+        tasks = [
+            TodoTask(title: "梳理本周产品需求清单",
+                     notes: "把上周的会议纪要整理成可执行的需求条目，标注优先级与负责人。",
+                     listID: work,
+                     dueDate: today9,
+                     hasTime: true,
+                     priority: .high,
+                     tags: ["产品"],
+                     subtasks: [SubTask(title: "整理会议纪要", isDone: true),
+                                SubTask(title: "拆分需求条目"),
+                                SubTask(title: "与设计确认范围")]),
+            TodoTask(title: "回复客户邮件",
+                     listID: work,
+                     dueDate: today14,
+                     hasTime: true,
+                     priority: .medium,
+                     tags: ["沟通"]),
+            TodoTask(title: "健身 45 分钟",
+                     listID: life,
+                     dueDate: DateUtils.combine(date: Date(), time: Calendar.current.date(from: DateComponents(hour: 19, minute: 0)) ?? Date()),
+                     hasTime: true,
+                     priority: .low,
+                     tags: ["健康"],
+                     repeatRule: .weekdays),
+            TodoTask(title: "阅读《深度工作》第 3 章",
+                     notes: "重点记录「注意力残留」相关的实验结论。",
+                     listID: study,
+                     dueDate: tomorrow,
+                     priority: .medium,
+                     tags: ["阅读"]),
+            TodoTask(title: "整理月度开支",
+                     listID: life,
+                     dueDate: Calendar.current.date(byAdding: .day, value: 3, to: Date()),
+                     priority: .none,
+                     tags: ["财务"]),
+            TodoTask(title: "准备季度复盘材料",
+                     listID: work,
+                     dueDate: Calendar.current.date(byAdding: .day, value: 5, to: Date()),
+                     priority: .high,
+                     tags: ["产品", "复盘"]),
+            TodoTask(title: "购买咖啡豆",
+                     listID: life,
+                     priority: .none)
+        ]
+
+        // 造一些历史完成记录，让统计页有内容
+        let cal = Calendar.current
+        let sampleTitles = ["整理邮件", "站会同步", "写日报", "跑步 5 公里", "回看录播",
+                            "整理灵感", "代码评审", "备份资料"]
+        for dayOffset in 1...6 {
+            guard let day = cal.date(byAdding: .day, value: -dayOffset, to: Date()) else { continue }
+            let count = [3, 2, 4, 1, 3, 2][dayOffset - 1]
+            for i in 0..<count {
+                var task = TodoTask(title: sampleTitles[(dayOffset + i) % sampleTitles.count],
+                                    listID: [work, life, study][i % 3],
+                                    isCompleted: true,
+                                    createdAt: day)
+                task.completedAt = DateUtils.combine(date: day,
+                                                     time: cal.date(from: DateComponents(hour: 10 + i)) ?? day)
+                tasks.append(task)
+            }
+        }
+    }
+
+    // MARK: - 查询
+
+    var inboxID: UUID {
+        lists.first(where: { $0.isInbox })?.id ?? TaskList.inboxID
+    }
+
+    var customLists: [TaskList] {
+        lists.filter { !$0.isInbox }
+    }
+
+    func list(for id: UUID) -> TaskList? {
+        lists.first(where: { $0.id == id })
+    }
+
+    func listName(for id: UUID) -> String {
+        list(for: id)?.name ?? "未分类"
+    }
+
+    var allTags: [String] {
+        var counter: [String: Int] = [:]
+        for t in tasks where !t.isCompleted {
+            for tag in t.tags { counter[tag, default: 0] += 1 }
+        }
+        return counter.keys.sorted { (counter[$0] ?? 0) > (counter[$1] ?? 0) }
+    }
+
+    func tagCount(_ tag: String) -> Int {
+        tasks.filter { !$0.isCompleted && $0.tags.contains(tag) }.count
+    }
+
+    /// 当前选中清单下的未完成任务
+    func baseTasks(for selection: SidebarSelection) -> [TodoTask] {
+        switch selection {
+        case .inbox:
+            return tasks.filter { !$0.isCompleted && $0.listID == inboxID }
+        case .today:
+            return tasks.filter { t in
+                guard !t.isCompleted, let due = t.dueDate else { return false }
+                return DateUtils.startOfDay(due) <= DateUtils.startOfDay(Date())
+            }
+        case .tomorrow:
+            return tasks.filter { !$0.isCompleted && $0.isDueTomorrow }
+        case .week:
+            return tasks.filter { t in
+                guard !t.isCompleted, let due = t.dueDate else { return false }
+                return DateUtils.daysBetweenToday(due) <= 7
+            }
+        case .all:
+            return tasks.filter { !$0.isCompleted }
+        case .completed:
+            return tasks.filter { $0.isCompleted }
+        case .list(let id):
+            return tasks.filter { !$0.isCompleted && $0.listID == id }
+        case .tag(let tag):
+            return tasks.filter { !$0.isCompleted && $0.tags.contains(tag) }
+        case .matrix, .statistics, .calendar, .anniversary:
+            return []
+        }
+    }
+
+    var filteredTasks: [TodoTask] {
+        var result = baseTasks(for: selection)
+        if selection == .completed {
+            return result.sorted { ($0.completedAt ?? $0.createdAt) > ($1.completedAt ?? $1.createdAt) }
+        }
+        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !keyword.isEmpty {
+            result = result.filter { t in
+                t.title.lowercased().contains(keyword)
+                || t.notes.lowercased().contains(keyword)
+                || t.tags.contains(where: { $0.lowercased().contains(keyword) })
+                || t.subtasks.contains(where: { $0.title.lowercased().contains(keyword) })
+            }
+        }
+        return sorted(result)
+    }
+
+    private func sorted(_ input: [TodoTask]) -> [TodoTask] {
+        input.sorted { a, b in
+            // 已完成沉底
+            if a.isCompleted != b.isCompleted { return !a.isCompleted }
+            switch sortMode {
+            case .dueDate:
+                if a.sortDate != b.sortDate { return a.sortDate < b.sortDate }
+                if a.priority.weight != b.priority.weight { return a.priority.weight > b.priority.weight }
+                return a.createdAt < b.createdAt
+            case .priority:
+                if a.priority.weight != b.priority.weight { return a.priority.weight > b.priority.weight }
+                return a.sortDate < b.sortDate
+            case .createdAt:
+                return a.createdAt > b.createdAt
+            case .title:
+                return a.title.localizedStandardCompare(b.title) == .orderedAscending
+            }
+        }
+    }
+
+    /// 分组后的展示数据
+    var groupedTasks: [TaskGroup] {
+        let items = filteredTasks
+        guard groupMode != .none else { return [TaskGroup(id: "all", title: "", tasks: items)] }
+        var buckets: [TaskGroup] = []
+
+        switch groupMode {
+        case .list:
+            var order: [UUID] = []
+            for t in items where !order.contains(t.listID) {
+                order.append(t.listID)
+            }
+            for id in order {
+                let group = items.filter { $0.listID == id }
+                buckets.append(TaskGroup(id: id.uuidString, title: listName(for: id), tasks: group))
+            }
+        case .priority:
+            for p in [Priority.high, .medium, .low, .none] {
+                let group = items.filter { $0.priority == p }
+                if !group.isEmpty {
+                    buckets.append(TaskGroup(id: "p\(p.rawValue)", title: p == .none ? "无优先级" : p.title, tasks: group))
+                }
+            }
+        case .dueDate:
+            let groups: [(String, (TodoTask) -> Bool)] = [
+                ("已逾期", { $0.isOverdue }),
+                ("今天", { t in !t.isOverdue && t.isDueToday }),
+                ("明天", { t in !t.isOverdue && t.isDueTomorrow }),
+                ("最近 7 天", { t in !t.isOverdue && t.isDueThisWeek }),
+                ("以后", { t in
+                    guard let d = t.dueDate, !t.isOverdue else { return false }
+                    return DateUtils.daysBetweenToday(d) > 7
+                }),
+                ("无日期", { $0.dueDate == nil })
+            ]
+            for (name, predicate) in groups {
+                let group = items.filter(predicate)
+                if !group.isEmpty { buckets.append(TaskGroup(id: name, title: name, tasks: group)) }
+            }
+        case .none:
+            break
+        }
+        return buckets
+    }
+
+    // MARK: - 统计
+
+    func count(for selection: SidebarSelection) -> Int {
+        switch selection {
+        case .completed:
+            return tasks.filter { $0.isCompleted }.count
+        case .matrix:
+            return tasks.filter { !$0.isCompleted }.count
+        case .calendar:
+            return monthlyTaskCount(for: Date())
+        case .anniversary:
+            return anniversaries.count
+        default:
+            return baseTasks(for: selection).count
+        }
+    }
+
+    // MARK: - 四象限
+
+    /// 四象限数据源：未完成任务 + 当前搜索词
+    var matrixOpenTasks: [TodoTask] {
+        var items = tasks.filter { !$0.isCompleted }
+        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !keyword.isEmpty {
+            items = items.filter { t in
+                t.title.lowercased().contains(keyword)
+                || t.notes.lowercased().contains(keyword)
+                || t.tags.contains(where: { $0.lowercased().contains(keyword) })
+            }
+        }
+        return items.sorted { a, b in
+            if a.priority.weight != b.priority.weight { return a.priority.weight > b.priority.weight }
+            if a.sortDate != b.sortDate { return a.sortDate < b.sortDate }
+            return a.createdAt < b.createdAt
+        }
+    }
+
+    func matrixTasks(_ quadrant: Quadrant) -> [TodoTask] {
+        matrixOpenTasks.filter { $0.quadrant == quadrant }
+    }
+
+    func matrixCount(_ quadrant: Quadrant) -> Int {
+        tasks.filter { !$0.isCompleted && $0.quadrant == quadrant }.count
+    }
+
+    /// 手动指定象限；传入 nil 表示恢复自动判定
+    func setQuadrant(_ quadrant: Quadrant?, for taskID: UUID) {
+        guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        if let q = quadrant, tasks[idx].autoQuadrant == q {
+            tasks[idx].quadrantOverride = nil
+        } else {
+            tasks[idx].quadrantOverride = quadrant
+        }
+    }
+
+    /// 在指定象限内新建任务，自动补全该象限的默认优先级与日期
+    @discardableResult
+    func addMatrixTask(_ title: String, in quadrant: Quadrant) -> TodoTask? {
+        let parsed = QuickAdd.parse(title)
+        guard !parsed.title.isEmpty else { return nil }
+
+        var task = TodoTask(title: parsed.title,
+                            listID: inboxID,
+                            dueDate: parsed.due,
+                            hasTime: parsed.hasTime,
+                            priority: parsed.priority,
+                            tags: parsed.tags,
+                            quadrantOverride: quadrant)
+
+        if task.priority == .none {
+            switch quadrant {
+            case .q1, .q2: task.priority = .high
+            case .q3: task.priority = .low
+            case .q4: break
+            }
+        }
+        if task.dueDate == nil {
+            switch quadrant {
+            case .q1, .q3:
+                task.dueDate = DateUtils.startOfDay(Date())
+            case .q2:
+                task.dueDate = Calendar.current.date(byAdding: .day, value: 3, to: DateUtils.startOfDay(Date()))
+            case .q4:
+                break
+            }
+        }
+
+        tasks.append(task)
+        selectedTaskID = task.id
+        return task
+    }
+
+    var todayCount: Int {
+        tasks.filter { t in
+            guard !t.isCompleted, let due = t.dueDate else { return false }
+            return Calendar.current.isDateInToday(due)
+        }.count
+    }
+
+    var overdueCount: Int {
+        tasks.filter { $0.isOverdue }.count
+    }
+
+    var completedTodayCount: Int {
+        tasks.filter { t in
+            guard t.isCompleted, let at = t.completedAt else { return false }
+            return Calendar.current.isDateInToday(at)
+        }.count
+    }
+
+    var totalOpenCount: Int {
+        tasks.filter { !$0.isCompleted }.count
+    }
+
+    /// 近 N 天完成趋势
+    func completionTrend(days: Int = 7) -> [TrendPoint] {
+        let cal = Calendar.current
+        var result: [TrendPoint] = []
+        for offset in stride(from: days - 1, through: 0, by: -1) {
+            guard let day = cal.date(byAdding: .day, value: -offset, to: Date()) else { continue }
+            let weekday = cal.component(.weekday, from: day)
+            let names = ["日", "一", "二", "三", "四", "五", "六"]
+            let label = offset == 0 ? "今天" : names[(weekday - 1) % 7]
+            let count = tasks.filter { t in
+                guard t.isCompleted, let at = t.completedAt else { return false }
+                return cal.isDate(at, inSameDayAs: day)
+            }.count
+            result.append(TrendPoint(date: day, label: label, count: count))
+        }
+        return result
+    }
+
+    /// 连续完成天数（今天或昨天有完成记录即算连续）
+    var streakDays: Int {
+        let cal = Calendar.current
+        var streak = 0
+        var cursor = Date()
+        if completedCount(on: cursor) == 0 {
+            guard let yesterday = cal.date(byAdding: .day, value: -1, to: cursor) else { return 0 }
+            cursor = yesterday
+            if completedCount(on: cursor) == 0 { return 0 }
+        }
+        while completedCount(on: cursor) > 0 {
+            streak += 1
+            guard let prev = cal.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
+            if streak > 365 { break }
+        }
+        return streak
+    }
+
+    private func completedCount(on day: Date) -> Int {
+        let cal = Calendar.current
+        return tasks.filter { t in
+            guard t.isCompleted, let at = t.completedAt else { return false }
+            return cal.isDate(at, inSameDayAs: day)
+        }.count
+    }
+
+    /// 各清单未完成数量
+    func openCountByList() -> [ListSlice] {
+        customLists.map { l in
+            ListSlice(id: l.id,
+                      name: l.name,
+                      colorHex: l.colorHex,
+                      count: tasks.filter { !$0.isCompleted && $0.listID == l.id }.count)
+        }
+    }
+
+    /// 近 7 天完成率
+    var weeklyCompletionRate: Double {
+        let cal = Calendar.current
+        guard let start = cal.date(byAdding: .day, value: -6, to: DateUtils.startOfDay(Date())) else { return 0 }
+        let created = tasks.filter { $0.createdAt >= start }
+        guard !created.isEmpty else { return 0 }
+        let done = created.filter { $0.isCompleted }.count
+        return Double(done) / Double(created.count)
+    }
+
+    // MARK: - 变更
+
+    func task(with id: UUID?) -> TodoTask? {
+        guard let id = id else { return nil }
+        return tasks.first(where: { $0.id == id })
+    }
+
+    var selectedTask: TodoTask? { task(with: selectedTaskID) }
+
+    /// 新增任务，自动落到当前上下文的清单与日期，并解析“明天 10:00 !高 #工作”这类快速输入
+    @discardableResult
+    func addTask(title: String) -> TodoTask? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let parsed = QuickAdd.parse(trimmed)
+        guard !parsed.title.isEmpty else { return nil }
+
+        var targetListID = inboxID
+        var due = parsed.due
+        let hasTime = parsed.hasTime
+
+        switch selection {
+        case .list(let id):
+            targetListID = id
+        case .today:
+            if due == nil { due = DateUtils.startOfDay(Date()) }
+        case .tomorrow:
+            if due == nil {
+                due = Calendar.current.date(byAdding: .day, value: 1, to: DateUtils.startOfDay(Date()))
+            }
+        case .inbox, .all, .week, .completed, .statistics, .tag, .matrix,
+             .calendar, .anniversary:
+            targetListID = inboxID
+        }
+
+        var tags = parsed.tags
+        if case .tag(let tag) = selection, !tags.contains(tag) {
+            tags.append(tag)
+        }
+
+        var task = TodoTask(title: parsed.title,
+                            listID: targetListID,
+                            dueDate: due,
+                            hasTime: hasTime,
+                            priority: parsed.priority,
+                            tags: tags)
+        task.createdAt = Date()
+
+        tasks.append(task)
+        selectedTaskID = task.id
+        return task
+    }
+
+    func update(_ task: TodoTask) {
+        guard let idx = tasks.firstIndex(where: { $0.id == task.id }) else { return }
+        tasks[idx] = task
+    }
+
+    func binding(for taskID: UUID) -> Binding<TodoTask> {
+        Binding(
+            get: { self.tasks.first(where: { $0.id == taskID }) ?? TodoTask(title: "", listID: self.inboxID) },
+            set: { newValue in self.update(newValue) }
+        )
+    }
+
+    func toggleCompletion(_ taskID: UUID) {
+        guard let idx = tasks.firstIndex(where: { $0.id == taskID }) else { return }
+        var task = tasks[idx]
+
+        if task.isCompleted {
+            task.isCompleted = false
+            task.completedAt = nil
+            tasks[idx] = task
+            return
+        }
+
+        task.isCompleted = true
+        task.completedAt = Date()
+        tasks[idx] = task
+        NSSound(named: NSSound.Name("Pop"))?.play()
+
+        // 重复任务：顺延生成下一条
+        if task.repeatRule != .none {
+            let anchor = task.dueDate ?? Date()
+            if let next = task.repeatRule.next(after: anchor) {
+                var newTask = task
+                newTask.id = UUID()
+                newTask.isCompleted = false
+                newTask.completedAt = nil
+                newTask.createdAt = Date()
+                newTask.dueDate = next
+                newTask.subtasks = task.subtasks.map { SubTask(title: $0.title, isDone: false) }
+                tasks.append(newTask)
+                showToast("已顺延至 " + DateUtils.monthDayString(next))
+            }
+        }
+    }
+
+    func delete(_ taskID: UUID) {
+        tasks.removeAll { $0.id == taskID }
+        if selectedTaskID == taskID { selectedTaskID = nil }
+        showToast("任务已删除")
+    }
+
+    func deleteTasks(ids: [UUID]) {
+        tasks.removeAll { ids.contains($0.id) }
+        if let sel = selectedTaskID, ids.contains(sel) { selectedTaskID = nil }
+    }
+
+    /// 复制任务
+    @discardableResult
+    func duplicate(_ taskID: UUID) -> UUID? {
+        guard let task = tasks.first(where: { $0.id == taskID }) else { return nil }
+        var copy = task
+        copy.id = UUID()
+        copy.title = task.title + "（副本）"
+        copy.isCompleted = false
+        copy.completedAt = nil
+        copy.createdAt = Date()
+        copy.subtasks = task.subtasks.map { SubTask(title: $0.title, isDone: false) }
+        tasks.append(copy)
+        return copy.id
+    }
+
+    /// 清理已完成任务
+    func clearCompleted() {
+        let ids = tasks.filter { $0.isCompleted }.map { $0.id }
+        guard !ids.isEmpty else { return }
+        deleteTasks(ids: ids)
+        showToast("已清理 \(ids.count) 条已完成任务")
+    }
+
+    // MARK: 清单管理
+
+    @discardableResult
+    func addList(name: String, colorHex: String, icon: String) -> TaskList {
+        let list = TaskList(name: name, colorHex: colorHex, icon: icon)
+        lists.append(list)
+        return list
+    }
+
+    func renameList(_ id: UUID, to name: String) {
+        guard let idx = lists.firstIndex(where: { $0.id == id }) else { return }
+        lists[idx].name = name
+    }
+
+    func updateList(_ list: TaskList) {
+        guard let idx = lists.firstIndex(where: { $0.id == list.id }) else { return }
+        lists[idx] = list
+    }
+
+    func deleteList(_ id: UUID) {
+        guard let list = list(for: id), !list.isInbox else { return }
+        tasks.removeAll { $0.listID == id }
+        lists.removeAll { $0.id == id }
+        if case .list(let sel) = selection, sel == id {
+            selection = .inbox
+        }
+        showToast("清单及其任务已删除")
+    }
+
+    // MARK: 提示
+
+    func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.2)) { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+            guard let self = self, self.toast == text else { return }
+            withAnimation(.easeIn(duration: 0.2)) { self.toast = nil }
+        }
+    }
+
+    func focusSearch() {
+        searchFocusToken += 1
+    }
+}
+
+// MARK: - JSON 编解码
+
+extension JSONEncoder {
+    static var iso: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return encoder
+    }
+}
+
+extension JSONDecoder {
+    static var iso: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}

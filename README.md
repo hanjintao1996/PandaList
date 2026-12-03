@@ -1,0 +1,95 @@
+# 熊猫清单 PandaList
+
+一个原生 macOS 待办清单应用，功能参考滴答清单。纯 SwiftUI + AppKit 手写，**无第三方依赖、无网络请求、数据全部留在本机**。
+
+![四象限](screenshots/matrix.png)
+
+## 功能
+
+- **四象限**：重要 / 紧急 2×2 视图，拖拽任务即可改判象限，也支持直接在格子里快速添加
+- **日历视图**：月历网格（固定 7 列），每天显示任务条，悬停格子可「+」直接建任务
+- **倒数纪念日**：卡片墙记录生日、纪念日，支持农历换算与重复规则
+- **智能清单**：今天 / 明天 / 最近 7 天 / 所有任务 / 收集箱 / 已完成
+- **快速添加**：一句话解析日期与优先级，如 `明天 10点 交季度报告 !高 #工作`
+- **子任务**：任务可拆分为子任务，完成进度自动汇总
+- **重复规则**：每天 / 每周 / 每月 / 每年
+- **统计**：完成趋势、清单分布（Swift Charts）
+- **字号缩放**：0.88×～1.45× 五档，全局生效，适合大字号偏好
+- **深色模式**：完整适配系统外观
+- **开机启动**：通过 LaunchAgent 登录时自启
+
+## 界面
+
+| 四象限 | 日历 |
+| --- | --- |
+| ![四象限](screenshots/matrix_detail.png) | ![日历](screenshots/calendar.png) |
+
+| 纪念日 | 统计 |
+| --- | --- |
+| ![纪念日](screenshots/anniversary.png) | ![统计](screenshots/statistics.png) |
+
+### 深色模式与大字号
+
+| 深色模式 | 大字号 |
+| --- | --- |
+| ![深色](screenshots/dark_mode.png) | ![大字号](screenshots/large_font.png) |
+
+## 快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `⌘N` | 新建任务 |
+| `⌘F` | 搜索 |
+| `⌘4` | 四象限 |
+| `⌘7` | 统计 |
+| `⌘8` | 日历 |
+| `⌘9` | 纪念日 |
+| `⌘,` | 设置 |
+
+## 构建
+
+需要 macOS 13+ 与 Xcode Command Line Tools（无需完整 Xcode）。
+
+```bash
+./build.sh      # 编译并打包到 dist/熊猫清单.app
+./install.sh    # 安装到 /Applications 并配置开机启动
+```
+
+编译直接调用 `swiftc -parse-as-library`，不使用 SwiftData / `@Observable`（最低支持 Swift 5.8），
+持久化采用 `ObservableObject` + Codable JSON，写入延迟 0.35s 防抖，退出前强制落盘。
+
+数据目录：`~/Library/Application Support/PandaList/store.json`
+（可用环境变量 `PANDALIST_STORE_DIR` 指向其他目录，便于预览与测试隔离）
+
+## 项目结构
+
+```
+Sources/
+  Models.swift         任务 / 清单 / 子任务 / 象限 / 重复规则 数据模型
+  Store.swift          TaskStore：状态、持久化、种子数据
+  Theme.swift          颜色、间距、字号缩放（appFontScale + scaledFont）
+  ContentView.swift    根布局、菜单命令、AppDelegate
+  SidebarView.swift    侧边栏导航
+  TaskListView.swift   列表页头、搜索、排序分组、视图分发
+  DetailView.swift     任务详情面板、统计侧栏
+  MatrixView.swift     四象限 2×2 卡片
+  CalendarView.swift   月历网格
+  Anniversary.swift    纪念日模型与农历换算
+  AnniversaryView.swift 纪念日卡片墙与编辑面板
+  StatisticsView.swift Charts 统计
+  QuickAdd.swift       快速添加语法解析
+  LaunchAtLogin.swift  LaunchAgent 开机启动
+tools/
+  make_icon.swift      从源图生成 .icns
+  shot.swift           离屏渲染截图（无屏幕录制权限也可用）
+```
+
+## 已知限制
+
+- 无云端同步，多设备需手动拷贝数据文件
+- 无系统通知提醒
+- 列表内暂不支持拖拽排序（四象限内拖拽已实现）
+
+## 许可
+
+个人项目，未附开源协议。
