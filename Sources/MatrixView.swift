@@ -41,6 +41,9 @@ struct MatrixCard: View {
     @EnvironmentObject var store: TaskStore
     @State private var newTitle = ""
     @State private var isTargeted = false
+    /// 顶部输入框是否展开（点 + 或点空白格时展开）
+    @State private var isAdding = false
+    @State private var plusHovering = false
     @FocusState private var addFocused: Bool
 
     private var tasks: [TodoTask] { store.matrixTasks(quadrant) }
@@ -50,26 +53,30 @@ struct MatrixCard: View {
             header
             Divider().opacity(0.35)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    if tasks.isEmpty {
-                        Text("暂无任务，可拖入或添加")
-                            .scaledFont(10.5)
-                            .foregroundColor(Theme.faintText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 12)
-                    } else {
-                        ForEach(tasks) { task in
-                            MatrixRow(task: task, accent: quadrant.color)
+            ScrollViewReader { proxy in
+                VStack(alignment: .leading, spacing: 0) {
+                    if isAdding {
+                        addField(proxy: proxy)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        Divider().opacity(0.2)
+                    }
+
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 1) {
+                            if tasks.isEmpty {
+                                emptyHint
+                            } else {
+                                ForEach(tasks) { task in
+                                    MatrixRow(task: task, accent: quadrant.color)
+                                        .id(task.id)
+                                }
+                            }
                         }
+                        .padding(.vertical, 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(.vertical, 3)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            addField
         }
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -107,34 +114,110 @@ struct MatrixCard: View {
                 .scaledFont(10, weight: .medium)
                 .monospacedDigit()
                 .foregroundColor(quadrant.color.opacity(0.85))
+            addButton
         }
-        .padding(.horizontal, 9)
+        .padding(.leading, 9)
+        .padding(.trailing, 6)
         .padding(.top, 8)
         .padding(.bottom, 6)
         .help("\(quadrant.title) · \(quadrant.hint)")
     }
 
-    private var addField: some View {
-        HStack(spacing: 5) {
+    /// 头部右侧的「+」：点开本象限的输入框；已展开时再点只是重新聚焦
+    private var addButton: some View {
+        Button {
+            openAdd()
+        } label: {
             Image(systemName: "plus")
-                .scaledFont(8.5, weight: .bold)
-                .foregroundColor(addFocused ? quadrant.color : Theme.faintText)
-            TextField("添加任务", text: $newTitle)
-                .textFieldStyle(.plain)
-                .scaledFont(11)
-                .focused($addFocused)
-                .onSubmit {
-                    guard !newTitle.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                    store.addMatrixTask(newTitle, in: quadrant)
-                    newTitle = ""
-                    addFocused = true
-                }
+                .scaledFont(10.5, weight: .bold)
+                .foregroundColor(quadrant.color.opacity(isAdding ? 1 : (plusHovering ? 1 : 0.7)))
+                .frame(width: 19, height: 19)
+                .background(
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(quadrant.color.opacity(isAdding ? 0.16 : (plusHovering ? 0.12 : 0)))
+                )
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(Color(nsColor: .labelColor).opacity(0.03))
+        .buttonStyle(.plain)
+        .onHover { plusHovering = $0 }
+        .help("在「\(quadrant.shortTitle)」新建任务")
+    }
+
+    private var emptyHint: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("暂无任务")
+                .scaledFont(10.5)
+                .foregroundColor(Theme.faintText)
+            Text("点右上角 + 新建，或把任务拖进来")
+                .scaledFont(10)
+                .foregroundColor(Theme.faintText.opacity(0.8))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture { openAdd() }
+    }
+
+    /// 顶部就地输入：回车即创建，创建后输入框保持打开，可以连着录
+    private func addField(proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "plus")
+                .scaledFont(9, weight: .bold)
+                .foregroundColor(addFocused ? quadrant.color : Theme.faintText)
+
+            TextField("新任务，回车添加", text: $newTitle)
+                .textFieldStyle(.plain)
+                .scaledFont(11.5)
+                .focused($addFocused)
+                .onSubmit { commit(proxy: proxy) }
+
+            Button {
+                closeAdd()
+            } label: {
+                Image(systemName: "xmark")
+                    .scaledFont(8, weight: .semibold)
+                    .foregroundColor(Theme.faintText)
+                    .frame(width: 13, height: 13)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("收起（Esc）")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(quadrant.color.opacity(0.07))
         .contentShape(Rectangle())
         .onTapGesture { addFocused = true }
+        .onExitCommand { closeAdd() }
+    }
+
+    private func openAdd() {
+        if !isAdding {
+            withAnimation(.easeOut(duration: 0.14)) { isAdding = true }
+        }
+        // 输入框插入视图树之后再抢焦点，否则聚焦会落空
+        DispatchQueue.main.async { addFocused = true }
+    }
+
+    private func closeAdd() {
+        withAnimation(.easeOut(duration: 0.12)) {
+            isAdding = false
+            newTitle = ""
+        }
+        addFocused = false
+    }
+
+    private func commit(proxy: ScrollViewProxy) {
+        guard let task = store.addMatrixTask(newTitle, in: quadrant) else { return }
+        newTitle = ""
+        addFocused = true
+        // 新任务按优先级排序后可能不在末尾，滚动过去让它可见
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(task.id, anchor: .center)
+            }
+        }
     }
 }
 
