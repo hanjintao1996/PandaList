@@ -15,10 +15,9 @@ struct AnniversaryView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 196, maximum: 320), spacing: 12)],
                           spacing: 12) {
-                    ForEach(visibleItems) { item in
-                        AnniversaryCard(item: item,
-                                        days: AnniversaryUtils.daysRemaining(item),
-                                        next: AnniversaryUtils.nextOccurrence(of: item))
+                    ForEach(entries, id: \.item.id) { entry in
+                        let item = entry.item
+                        AnniversaryCard(item: item, days: entry.days, next: entry.next)
                             .onTapGesture { editingItem = item }
                             .contextMenu {
                                 Button("编辑") { editingItem = item }
@@ -57,12 +56,17 @@ struct AnniversaryView: View {
         .onChange(of: store.newAnniversaryToken) { _ in isCreating = true }
     }
 
-    /// 支持顶部搜索框按名称 / 备注过滤
-    private var visibleItems: [Anniversary] {
+    /// 支持顶部搜索框按名称 / 备注过滤。
+    /// 天数与下一次日期在这里一次算好，卡片内部不再重复做农历换算。
+    private var entries: [(item: Anniversary, days: Int, next: Date)] {
         let key = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !key.isEmpty else { return store.sortedAnniversaries }
-        return store.sortedAnniversaries.filter {
+        let base = store.sortedAnniversaries
+        let filtered = key.isEmpty ? base : base.filter {
             $0.title.lowercased().contains(key) || $0.note.lowercased().contains(key)
+        }
+        return filtered.map { item in
+            let s = AnniversaryUtils.summary(of: item)
+            return (item, s.days, s.next)
         }
     }
 

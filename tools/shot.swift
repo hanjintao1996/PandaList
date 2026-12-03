@@ -34,6 +34,11 @@ final class ShotRunner: NSObject, NSApplicationDelegate {
             originalAppearance = store.appearance
             store.appearance = .dark
             NSApp.appearance = NSAppearance(named: .darkAqua)
+        } else if CommandLine.arguments.contains("--light") {
+            // 系统处于深色模式时，仍需要一组浅色截图放进 README
+            originalAppearance = store.appearance
+            store.appearance = .light
+            NSApp.appearance = NSAppearance(named: .aqua)
         }
         // 可选：--width 1240 --height 780，用于在指定窗口尺寸下校验布局
         if let i = CommandLine.arguments.firstIndex(of: "--width"),

@@ -10,7 +10,15 @@ enum Theme {
     static let divider = Color(nsColor: .separatorColor)
     static let cardBackground = Color(nsColor: .controlBackgroundColor)
     static let canvas = Color(nsColor: .textBackgroundColor)
-    static let sidebarCanvas = Color(nsColor: .windowBackgroundColor)
+    /// 侧边栏底色：比内容区略深一点点，靠颜色而不是分隔线区分层级。
+    /// 用动态 NSColor 而不是 windowBackgroundColor——后者在浅色下是纯白，
+    /// 会和中间栏连成一片。
+    static let sidebarCanvas = Color(nsColor: NSColor(name: "sidebarCanvas") { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark
+            ? NSColor(srgbRed: 0.145, green: 0.145, blue: 0.152, alpha: 1)
+            : NSColor(srgbRed: 0.956, green: 0.956, blue: 0.964, alpha: 1)
+    })
     static let subtleText = Color(nsColor: .secondaryLabelColor)
     static let faintText = Color(nsColor: .tertiaryLabelColor)
     static let danger = Color(hex: "EA4C4C")

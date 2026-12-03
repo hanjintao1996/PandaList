@@ -219,16 +219,17 @@ final class TaskStore: ObservableObject {
         anniversaries.removeAll { $0.id == id }
     }
 
-    /// 按剩余天数排序（已过期的排在最后）
+    /// 按剩余天数排序（已过期的排在最后）。
+    /// 先算一次天数再排序：农历纪念日每次算天数都要向后逐日找月日匹配，
+    /// 在比较闭包里反复调用会让排序变成 n·log n 次换算。
     var sortedAnniversaries: [Anniversary] {
-        anniversaries.sorted { a, b in
-            let da = AnniversaryUtils.daysRemaining(a)
-            let db = AnniversaryUtils.daysRemaining(b)
-            let pa = da >= 0
-            let pb = db >= 0
+        let decorated = anniversaries.map { ($0, AnniversaryUtils.daysRemaining($0)) }
+        return decorated.sorted { a, b in
+            let pa = a.1 >= 0
+            let pb = b.1 >= 0
             if pa != pb { return pa }
-            return pa ? da < db : da > db
-        }
+            return pa ? a.1 < b.1 : a.1 > b.1
+        }.map(\.0)
     }
 
     /// 最近的一个纪念日（用于侧边栏徽标与副标题）

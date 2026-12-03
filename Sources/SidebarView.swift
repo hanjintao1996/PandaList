@@ -9,64 +9,57 @@ struct SidebarView: View {
 
     @State private var editingList: TaskList? = nil
     @State private var isCreatingList = false
-    /// 正在拖拽的智能清单 id，用于拖拽过程中的即时重排
+    /// 正在拖拽的智能清单 id
     @State private var draggingItem: String? = nil
+    /// 拖拽过程中的临时顺序：只在松手时一次性写回 store，避免拖动中反复触发全量刷新
+    @State private var stagedOrder: [String]? = nil
+
+    /// 拖拽中优先用临时顺序，松手后回落到已保存的顺序
+    private var displayItems: [SmartItem] {
+        let raw = stagedOrder ?? store.sidebarOrder
+        var items = raw.compactMap { SmartItem(rawValue: $0) }
+        for item in SmartItem.allCases where !items.contains(item) { items.append(item) }
+        return items
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            List(selection: $store.selection) {
-                Section {
-                    ForEach(store.orderedSmartItems) { item in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(displayItems) { item in
                         smartRow(item)
                             .onDrag {
-                                draggingItem = item.rawValue
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    draggingItem = item.rawValue
+                                    stagedOrder = displayItems.map(\.rawValue)
+                                }
                                 return NSItemProvider(object: item.rawValue as NSString)
                             }
                             .onDrop(of: [.text],
                                     delegate: SidebarDropDelegate(target: item.rawValue,
-                                                                  order: $store.sidebarOrder,
-                                                                  dragging: $draggingItem))
+                                                                  order: $stagedOrder,
+                                                                  dragging: $draggingItem,
+                                                                  onEnd: commitStagedOrder))
                     }
-                }
 
-                Section(header: sectionHeader("我的清单")) {
+                    sectionHeader("我的清单")
+
                     ForEach(store.customLists) { list in
                         listRow(list)
                     }
-                    Button {
-                        isCreatingList = true
-                    } label: {
-                        HStack(spacing: 9) {
-                            Image(systemName: "plus")
-                                .scaledFont(11, weight: .semibold)
-                                .frame(width: 18)
-                            Text("新建清单")
-                                .scaledFont(12.5)
-                            Spacer()
-                        }
-                        .foregroundColor(Theme.subtleText)
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
 
-                Section {
-                    HStack(spacing: 9) {
-                        Image(systemName: "chart.bar.xaxis")
-                            .scaledFont(12, weight: .semibold)
-                            .foregroundColor(Theme.accent)
-                            .frame(width: 18)
-                        Text("统计")
-                            .scaledFont(13)
-                        Spacer()
-                    }
-                    .padding(.vertical, 3)
-                    .tag(SidebarSelection.statistics)
+                    newListRow
+
+                    Divider()
+                        .padding(.vertical, 5)
+
+                    statisticsRow
                 }
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
+            .background(Theme.sidebarCanvas)
 
             Divider().opacity(0.5)
             settingsBar
@@ -124,12 +117,36 @@ struct SidebarView: View {
         Text(text)
             .scaledFont(10.5, weight: .semibold)
             .foregroundColor(Theme.faintText)
-            .textCase(nil)
-            .padding(.top, 6)
+            .padding(.horizontal, 8)
+            .padding(.top, 10)
+            .padding(.bottom, 3)
+    }
+
+    /// 松手后把临时顺序写回 store（一次写入，只触发一次保存与刷新）
+    private func commitStagedOrder() {
+        if let staged = stagedOrder, staged != store.sidebarOrder {
+            store.sidebarOrder = staged
+        }
+        stagedOrder = nil
+        draggingItem = nil
+    }
+
+    /// 拖拽被中途取消（拖到窗口外、按 Esc）时不会有 performDrop，
+    /// 这里在下次点击时把临时状态清掉，避免界面顺序和已保存顺序不一致。
+    private func resetDragState() {
+        guard draggingItem != nil || stagedOrder != nil else { return }
+        stagedOrder = nil
+        draggingItem = nil
+    }
+
+    private func select(_ selection: SidebarSelection) {
+        resetDragState()
+        store.selection = selection
     }
 
     private func smartRow(_ item: SmartItem) -> some View {
         let badge = store.count(for: item.selection)
+        let selected = store.selection == item.selection
         let highlight: Bool = {
             switch item {
             case .today: return store.overdueCount > 0
@@ -137,48 +154,52 @@ struct SidebarView: View {
             default: return false
             }
         }()
-        return HStack(spacing: 9) {
-            Image(systemName: item.icon)
-                .scaledFont(12, weight: .semibold)
-                .foregroundColor(item.color)
-                .frame(width: 18)
-            Text(item.title)
-                .scaledFont(13)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if badge > 0 {
-                Text("\(badge)")
-                    .scaledFont(10.5, weight: .medium)
-                    .monospacedDigit()
-                    .foregroundColor(highlight ? Theme.danger : Theme.faintText)
+        return SidebarRow(selected: selected) {
+            select(item.selection)
+        } content: {
+            HStack(spacing: 9) {
+                Image(systemName: item.icon)
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundColor(selected ? Color.white : item.color)
+                    .frame(width: 18)
+                Text(item.title)
+                    .scaledFont(13)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if badge > 0 {
+                    Text("\(badge)")
+                        .scaledFont(10.5, weight: .medium)
+                        .monospacedDigit()
+                        .foregroundColor(selected ? Color.white.opacity(0.85)
+                                                  : (highlight ? Theme.danger : Theme.faintText))
+                }
             }
         }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-        .tag(item.selection)
     }
 
     private func listRow(_ list: TaskList) -> some View {
         let count = store.count(for: .list(list.id))
-        return HStack(spacing: 9) {
-            Image(systemName: list.icon)
-                .scaledFont(11, weight: .semibold)
-                .foregroundColor(list.color)
-                .frame(width: 18)
-            Text(list.name)
-                .scaledFont(13)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            if count > 0 {
-                Text("\(count)")
-                    .scaledFont(10.5, weight: .medium)
-                    .monospacedDigit()
-                    .foregroundColor(Theme.faintText)
+        let selected = store.selection == .list(list.id)
+        return SidebarRow(selected: selected) {
+            select(.list(list.id))
+        } content: {
+            HStack(spacing: 9) {
+                Image(systemName: list.icon)
+                    .scaledFont(11, weight: .semibold)
+                    .foregroundColor(selected ? Color.white : list.color)
+                    .frame(width: 18)
+                Text(list.name)
+                    .scaledFont(13)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if count > 0 {
+                    Text("\(count)")
+                        .scaledFont(10.5, weight: .medium)
+                        .monospacedDigit()
+                        .foregroundColor(selected ? Color.white.opacity(0.85) : Theme.faintText)
+                }
             }
         }
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-        .tag(SidebarSelection.list(list.id))
         .contextMenu {
             Button("重命名 / 修改") { editingList = list }
             Button("清空已完成任务") {
@@ -191,6 +212,70 @@ struct SidebarView: View {
                 store.deleteList(list.id)
             }
         }
+    }
+
+    private var newListRow: some View {
+        SidebarRow(selected: false) {
+            resetDragState()
+            isCreatingList = true
+        } content: {
+            HStack(spacing: 9) {
+                Image(systemName: "plus")
+                    .scaledFont(11, weight: .semibold)
+                    .frame(width: 18)
+                Text("新建清单")
+                    .scaledFont(12.5)
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(Theme.subtleText)
+        }
+    }
+
+    private var statisticsRow: some View {
+        let selected = store.selection == .statistics
+        return SidebarRow(selected: selected) {
+            select(.statistics)
+        } content: {
+            HStack(spacing: 9) {
+                Image(systemName: "chart.bar.xaxis")
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundColor(selected ? Color.white : Theme.accent)
+                    .frame(width: 18)
+                Text("统计")
+                    .scaledFont(13)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+// MARK: - 侧边栏行容器
+//
+// 不用系统 List(selection:)：它和行上的 onDrag/onDrop 组合时会吞掉单击选择，
+// 表现为「点侧边栏没反应」。这里自绘行，点击走 onTapGesture，拖拽走 onDrag，
+// 两者互不干扰，也省掉了 List 的重型包装，滚动与点击都更跟手。
+
+struct SidebarRow<Content: View>: View {
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let content: Content
+
+    @State private var hovering = false
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(selected ? Theme.accent
+                                   : (hovering ? Theme.rowHover : Color.clear))
+            )
+            .foregroundColor(selected ? .white : Color(nsColor: .labelColor))
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .onTapGesture { action() }
     }
 }
 
@@ -355,20 +440,21 @@ struct ListEditorSheet: View {
 
 struct SidebarDropDelegate: DropDelegate {
     let target: String
-    @Binding var order: [String]
+    /// 拖拽期间的临时顺序（nil 表示当前没有拖拽）
+    @Binding var order: [String]?
     @Binding var dragging: String?
+    /// 松手后回调，用于把临时顺序一次性提交
+    let onEnd: () -> Void
 
     func dropEntered(info: DropInfo) {
         guard let dragging, dragging != target,
-              let from = order.firstIndex(of: dragging),
-              let to = order.firstIndex(of: target) else { return }
-        withAnimation(.easeInOut(duration: 0.16)) {
-            var next = order
-            let moved = next.remove(at: from)
-            // 删除后目标元素会前移一位时，插入点仍是 to（相当于落在它后面）
-            next.insert(moved, at: min(to, next.count))
-            order = next
-        }
+              var next = order,
+              let from = next.firstIndex(of: dragging),
+              let to = next.firstIndex(of: target) else { return }
+        let moved = next.remove(at: from)
+        // 删除后目标元素会前移一位时，插入点仍是 to（相当于落在它后面）
+        next.insert(moved, at: min(to, next.count))
+        order = next
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -377,6 +463,7 @@ struct SidebarDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         dragging = nil
+        onEnd()
         return true
     }
 

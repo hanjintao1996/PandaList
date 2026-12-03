@@ -130,10 +130,15 @@ enum AnniversaryUtils {
 
     /// 距离下一次纪念日的天数（当天为 0）
     static func daysRemaining(_ item: Anniversary) -> Int {
+        summary(of: item).days
+    }
+
+    /// 一次算出「天数 + 下一次日期」，避免卡片里重复做农历换算
+    static func summary(of item: Anniversary, from today: Date = Date()) -> (days: Int, next: Date) {
         let cal = Calendar.current
-        let next = nextOccurrence(of: item)
-        let from = cal.startOfDay(for: Date())
-        return cal.dateComponents([.day], from: from, to: next).day ?? 0
+        let next = nextOccurrence(of: item, from: today)
+        let start = cal.startOfDay(for: today)
+        return (cal.dateComponents([.day], from: start, to: next).day ?? 0, next)
     }
 
     /// 天数的大字号展示
