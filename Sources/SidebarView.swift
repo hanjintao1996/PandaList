@@ -273,12 +273,20 @@ struct ListEditorSheet: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     FieldLabel(text: "图标")
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 8), count: 10), spacing: 8) {
+                    // 用自适应列宽而不是固定 10 列：图标格子随字号缩放后，
+                    // 固定列数会把内容撑得比面板还宽，导致整块内容被居中裁掉
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Theme.metric(30, store.fontScale),
+                                                           maximum: Theme.metric(36, store.fontScale)),
+                                                  spacing: 8,
+                                                  alignment: .leading)],
+                              alignment: .leading,
+                              spacing: 8) {
                         ForEach(Theme.listIcons, id: \.self) { symbol in
                             Image(systemName: symbol)
                                 .scaledFont(12, weight: .medium)
                                 .foregroundColor(icon == symbol ? Color(hex: colorHex) : Theme.subtleText)
-                                .frame(width: 28, height: 26)
+                                .frame(width: Theme.metric(28, store.fontScale),
+                                       height: Theme.metric(26, store.fontScale))
                                 .background(
                                     RoundedRectangle(cornerRadius: 6)
                                         .fill(icon == symbol ? Color(hex: colorHex).opacity(0.12) : Color.clear)
@@ -315,7 +323,7 @@ struct ListEditorSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 340)
+        .frame(width: 380 + 40 * (store.fontScale - 1))
         .onAppear {
             if case .edit(let list) = mode {
                 name = list.name
@@ -449,7 +457,9 @@ struct SettingsSheet: View {
             }
             .padding(14)
         }
-        .frame(width: 400, height: 588)
+        // 面板尺寸跟随字号，避免大字号下内容挤成滚动条
+        .frame(width: 400 + 30 * (store.fontScale - 1),
+               height: 588 + 70 * (store.fontScale - 1))
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             login.refresh()

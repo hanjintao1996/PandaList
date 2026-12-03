@@ -42,11 +42,13 @@ struct TaskListView: View {
                         .truncationMode(.tail)
                         .foregroundColor(Color(nsColor: .labelColor))
                 }
-                Text(subtitle)
-                    .scaledFont(11.5)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundColor(Theme.subtleText)
+                // 窄窗口 + 大字号时先尝试完整副标题，放不下就退到只保留统计数字，
+                // 避免出现「12月3日 星…」这种把关键信息截掉的情况
+                ViewThatFits(in: .horizontal) {
+                    subtitleText(subtitle)
+                    subtitleText(subtitleShort)
+                    subtitleText(subtitleCore)
+                }
             }
             .layoutPriority(1)
 
@@ -144,8 +146,7 @@ struct TaskListView: View {
         return store.selection.title
     }
 
-    private var subtitle: String {
-        if store.selection == .matrix {
+    private var subtitle: String {        if store.selection == .matrix {
             let q1 = store.matrixCount(.q1)
             var parts = ["立即处理 \(q1) 项", "共 \(store.count(for: .matrix)) 项待办"]
             if !store.searchText.isEmpty { parts.append("搜索：\(store.searchText)") }
@@ -188,6 +189,34 @@ struct TaskListView: View {
             parts.append("搜索：\(store.searchText)")
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// 二级降级：去掉开头的日期段，保留全部统计信息
+    private var subtitleShort: String {
+        let parts = subtitle.components(separatedBy: " · ")
+        guard parts.count > 1 else { return subtitle }
+        // 「12月3日 星期四」这类日期段可以牺牲，统计不能丢
+        if parts[0].contains("星期") {
+            return parts.dropFirst().joined(separator: " · ")
+        }
+        return parts[0]
+    }
+
+    /// 三级降级：只留一句最核心的统计，保证窄到极限也不出现省略号
+    private var subtitleCore: String {
+        let parts = subtitle.components(separatedBy: " · ")
+        for keyword in ["待办", "已完成", "已逾期", "最近", "暂无"] {
+            if let hit = parts.first(where: { $0.contains(keyword) }) { return hit }
+        }
+        return parts.last ?? subtitle
+    }
+
+    private func subtitleText(_ text: String) -> some View {
+        Text(text)
+            .scaledFont(11.5)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .foregroundColor(Theme.subtleText)
     }
 
     private var searchField: some View {
@@ -309,7 +338,7 @@ struct TaskListView: View {
                 .scaledFont(11, weight: .bold)
                 .foregroundColor(addFieldFocused ? Theme.accent : Theme.faintText)
                 .frame(width: 16)
-            TextField("添加任务，试试「明天 10点 开会 !高 #工作」", text: $newTaskTitle)
+            TextField("添加任务，试试「明天 10 点」", text: $newTaskTitle)
                 .textFieldStyle(.plain)
                 .scaledFont(13)
                 .focused($addFieldFocused)
