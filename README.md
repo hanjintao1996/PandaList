@@ -36,6 +36,12 @@
 | --- | --- |
 | ![深色](screenshots/dark_mode.png) | ![大字号](screenshots/large_font.png) |
 
+### 设置面板
+
+外观与字号都收在这里（左下角齿轮或 `⌘,`），字号调整时下方会实时预览列表里的效果。
+
+![设置](screenshots/settings.png)
+
 ## 快捷键
 
 | 快捷键 | 功能 |
