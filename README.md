@@ -91,6 +91,7 @@ Sources/
   TaskListView.swift   列表页头、搜索、排序分组、视图分发
   DetailView.swift     任务详情面板、统计侧栏
   DueEditorPopover.swift 日期气泡（长期 / 今天 / 明天 / 下周）
+  MonthGridPicker.swift 日期气泡里的自绘月历（随字号放大）
   MatrixView.swift     四象限 2×2 卡片
   CalendarView.swift   月历网格
   HolidayService.swift 国家法定节假日抓取与整理

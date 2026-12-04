@@ -22,23 +22,18 @@ struct DueEditorPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DatePicker("", selection: Binding(
-                get: { task.dueDate ?? Date() },
-                set: { newDate in
-                    mutate { t in
-                        if t.hasTime, let old = t.dueDate {
-                            let time = Calendar.current.dateComponents([.hour, .minute], from: old)
-                            t.dueDate = DateUtils.combine(date: newDate,
-                                                          time: Calendar.current.date(from: time) ?? newDate)
-                        } else {
-                            t.dueDate = DateUtils.startOfDay(newDate)
-                        }
+            MonthGridPicker(selection: task.dueDate) { day in
+                mutate { t in
+                    if t.hasTime, let old = t.dueDate {
+                        let time = Calendar.current.dateComponents([.hour, .minute], from: old)
+                        t.dueDate = DateUtils.combine(date: day,
+                                                      time: Calendar.current.date(from: time) ?? day)
+                    } else {
+                        t.dueDate = DateUtils.startOfDay(day)
                     }
-                }),
-                displayedComponents: [.date])
-                .datePickerStyle(.graphical)
-                .labelsHidden()
-                .frame(width: 250)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Divider()
 
@@ -101,7 +96,7 @@ struct DueEditorPopover: View {
             }
         }
         .padding(12)
-        .frame(width: Theme.metric(280, fontScale))
+        .frame(width: MonthGridPicker.preferredWidth(fontScale: fontScale) + 24)
     }
 
     private func chip(_ title: String,
