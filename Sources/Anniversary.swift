@@ -128,6 +128,98 @@ enum AnniversaryUtils {
         }
     }
 
+    // MARK: 农历年份
+
+    /// 农历年的标识。Apple 的 chinese calendar 年份是「60 甲子循环」，
+    /// 两个日期只要 era + 循环年都相同，就是同一个农历年。
+    static func lunarYearKey(of date: Date) -> (era: Int, year: Int)? {
+        let c = lunarCalendar.dateComponents([.era, .year], from: date)
+        guard let era = c.era, let year = c.year else { return nil }
+        return (era, year)
+    }
+
+    /// 取 3 月 1 日取样：这天必然已过春节，得到的就是该公历年份对应的农历年
+    private static func lunarYearKey(forGregorianYear year: Int) -> (era: Int, year: Int)? {
+        var comps = DateComponents()
+        comps.year = year
+        comps.month = 3
+        comps.day = 1
+        guard let d = Calendar.current.date(from: comps) else { return nil }
+        return lunarYearKey(of: d)
+    }
+
+    /// 干支（循环年 1 即甲子）
+    private static func ganzhiText(cycleYear: Int) -> String {
+        let stems = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]
+        let branches = ["子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"]
+        let index = ((cycleYear - 1) % 60 + 60) % 60
+        return stems[index % 10] + branches[index % 12]
+    }
+
+    static func ganzhi(forGregorianYear year: Int) -> String? {
+        lunarYearKey(forGregorianYear: year).map { ganzhiText(cycleYear: $0.year) }
+    }
+
+    static func ganzhi(of date: Date) -> String? {
+        lunarYearKey(of: date).map { ganzhiText(cycleYear: $0.year) }
+    }
+
+    /// 年份选择器里的文案，例如「2026 丙午」
+    static func lunarYearLabel(_ year: Int) -> String {
+        ganzhi(forGregorianYear: year).map { "\(year) \($0)" } ?? "\(year)"
+    }
+
+    /// 某个日期属于哪个农历年（用公历记年表示：1、2 月出生的人会回退一年）
+    static func lunarYear(of date: Date) -> Int {
+        let solarYear = Calendar.current.component(.year, from: date)
+        guard let key = lunarYearKey(of: date) else { return solarYear }
+        for candidate in [solarYear, solarYear - 1] {
+            if let k = lunarYearKey(forGregorianYear: candidate),
+               k.era == key.era, k.year == key.year {
+                return candidate
+            }
+        }
+        return solarYear
+    }
+
+    /// 农历（年、月、日）→ 公历日期。
+    /// 该月没有三十时退回当月最后一天，此时 exact 为 false。
+    static func solarDate(lunarYear: Int, month: Int, day: Int) -> (date: Date, exact: Bool)? {
+        let cal = Calendar.current
+        guard let key = lunarYearKey(forGregorianYear: lunarYear),
+              var cursor = cal.date(from: DateComponents(year: lunarYear, month: 1, day: 1))
+        else { return nil }
+
+        var lastInMonth: Date?
+        // 农历年最长 385 天，从当年 1 月 1 日起最多找 460 天
+        for _ in 0..<460 {
+            let c = lunarCalendar.dateComponents([.era, .year, .month, .day], from: cursor)
+            if let era = c.era, let y = c.year, let m = c.month, let d = c.day,
+               era == key.era, y == key.year {
+                if m == month {
+                    lastInMonth = cursor
+                    if d == day { return (cursor, true) }
+                }
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
+        }
+        return lastInMonth.map { ($0, false) }
+    }
+
+    static func weekdayText(_ date: Date) -> String {
+        let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        let w = Calendar.current.component(.weekday, from: date)
+        return names[min(max(w, 1), 7) - 1]
+    }
+
+    /// 「丙午年四月廿五」
+    static func lunarFullText(of date: Date) -> String? {
+        guard let md = lunarComponents(of: date) else { return nil }
+        let prefix = ganzhi(of: date).map { "\($0)年" } ?? ""
+        return prefix + lunarText(month: md.month, day: md.day)
+    }
+
     /// 距离下一次纪念日的天数（当天为 0）
     static func daysRemaining(_ item: Anniversary) -> Int {
         summary(of: item).days

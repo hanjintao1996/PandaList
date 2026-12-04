@@ -199,7 +199,12 @@ struct AnniversaryCard: View {
     }
 
     private var lunarLine: String? {
-        guard item.kind == .lunar, let md = AnniversaryUtils.lunarComponents(of: next) else { return nil }
+        guard item.kind == .lunar else { return nil }
+        // 一次性纪念日带上干支年，指定过的年份才不会在卡片上丢失
+        if !item.isYearly, let full = AnniversaryUtils.lunarFullText(of: next) {
+            return "农历 \(full)"
+        }
+        guard let md = AnniversaryUtils.lunarComponents(of: next) else { return nil }
         return "农历 \(AnniversaryUtils.lunarText(month: md.month, day: md.day))"
     }
 
@@ -318,6 +323,10 @@ struct AnniversaryEditor: View {
 
     @State private var lunarMonth: Int = 1
     @State private var lunarDay: Int = 1
+    /// 农历年的公历记年（例如 2026 表示丙午年），用于把农历月日落到具体的公历日期
+    @State private var lunarYear: Int = Calendar.current.component(.year, from: Date())
+
+    @Environment(\.appFontScale) private var fontScale
 
     @FocusState private var titleFocused: Bool
 
@@ -363,13 +372,15 @@ struct AnniversaryEditor: View {
                 } else {
                     field("农历") {
                         HStack(spacing: 8) {
+                            lunarYearMenu
+
                             Picker("", selection: $lunarMonth) {
                                 ForEach(1...12, id: \.self) { m in
                                     Text(AnniversaryUtils.lunarMonthNames[m - 1]).tag(m)
                                 }
                             }
                             .labelsHidden()
-                            .frame(width: 92)
+                            .frame(width: Theme.metric(66, fontScale))
                             .onChange(of: lunarMonth) { _ in syncDateFromLunar() }
 
                             Picker("", selection: $lunarDay) {
@@ -378,16 +389,14 @@ struct AnniversaryEditor: View {
                                 }
                             }
                             .labelsHidden()
-                            .frame(width: 78)
+                            .frame(width: Theme.metric(60, fontScale))
                             .onChange(of: lunarDay) { _ in syncDateFromLunar() }
 
                             Spacer(minLength: 0)
-
-                            Text("≈ \(AnniversaryUtils.solarString(nextOccurrence))")
-                                .scaledFont(10)
-                                .foregroundColor(Theme.faintText)
                         }
                     }
+
+                    lunarHint
                 }
 
                 field("重复") {
@@ -474,8 +483,83 @@ struct AnniversaryEditor: View {
             }
         }
         .padding(18)
-        .frame(width: 392)
+        .frame(width: max(392, 400 + 110 * (fontScale - 1)))
         .onAppear(perform: loadState)
+    }
+
+    // MARK: 农历
+
+    /// 农历年选择：按十年分组，避免一次列出上百个年份
+    private var lunarYearMenu: some View {
+        Menu {
+            ForEach(Self.yearChoices, id: \.title) { group in
+                Menu(group.title) {
+                    ForEach(group.years, id: \.self) { y in
+                        Button {
+                            selectYear(y)
+                        } label: {
+                            if y == lunarYear {
+                                Label(AnniversaryUtils.lunarYearLabel(y), systemImage: "checkmark")
+                            } else {
+                                Text(AnniversaryUtils.lunarYearLabel(y))
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text(AnniversaryUtils.lunarYearLabel(lunarYear))
+                .scaledFont(11.5)
+        }
+        .fixedSize()
+    }
+
+    /// 农历月日换算出的公历日期，附在下面一行，避免和三个选择器挤在一起
+    private var lunarHint: some View {
+        HStack(spacing: 5) {
+            if let conv = lunarConversion {
+                Text("对应公历 \(AnniversaryUtils.solarString(conv.date)) \(AnniversaryUtils.weekdayText(conv.date))")
+                    .scaledFont(10)
+                    .foregroundColor(Theme.subtleText)
+                if !conv.exact {
+                    Text("· 该月没有三十，已按廿九计")
+                        .scaledFont(10)
+                        .foregroundColor(Theme.warning)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, Theme.metric(58, fontScale) + 10)
+    }
+
+    /// 年份按十年分组，近的在上
+    private static let yearChoices: [(title: String, years: [Int])] = {
+        let current = Calendar.current.component(.year, from: Date())
+        let low = current - 100
+        let high = current + 10
+        var groups: [(String, [Int])] = []
+        var start = (low / 10) * 10
+        while start <= high {
+            let from = max(start, low)
+            let to = min(start + 9, high)
+            if from <= to { groups.append(("\(from)–\(to) 年", Array(from...to))) }
+            start += 10
+        }
+        return groups.reversed()
+    }()
+
+    private var lunarConversion: (date: Date, exact: Bool)? {
+        AnniversaryUtils.solarDate(lunarYear: lunarYear, month: lunarMonth, day: lunarDay)
+    }
+
+    /// 农历月日 + 年份对应的公历日期（换算失败时退回原日期）
+    private var lunarDate: Date {
+        lunarConversion?.date ?? date
+    }
+
+    private func selectYear(_ year: Int) {
+        lunarYear = year
+        syncDateFromLunar()
     }
 
     // MARK: 状态
@@ -494,7 +578,7 @@ struct AnniversaryEditor: View {
             Text(label)
                 .scaledFont(11.5)
                 .foregroundColor(Theme.subtleText)
-                .frame(width: 58, alignment: .leading)
+                .frame(width: Theme.metric(58, fontScale), alignment: .leading)
             content()
         }
     }
@@ -507,6 +591,7 @@ struct AnniversaryEditor: View {
         colorHex = original.colorHex
         symbol = IconMigrator.normalize(original.symbol, fallback: Theme.anniversarySymbols[0])
         note = original.note
+        lunarYear = AnniversaryUtils.lunarYear(of: original.date)
         if let md = AnniversaryUtils.lunarComponents(of: original.date) {
             lunarMonth = md.month
             lunarDay = md.day
@@ -515,38 +600,25 @@ struct AnniversaryEditor: View {
     }
 
     private func syncDateFromKind() {
-        if kind == .lunar, let md = AnniversaryUtils.lunarComponents(of: date) {
-            lunarMonth = md.month
-            lunarDay = md.day
+        if kind == .lunar {
+            lunarYear = AnniversaryUtils.lunarYear(of: date)
+            if let md = AnniversaryUtils.lunarComponents(of: date) {
+                lunarMonth = md.month
+                lunarDay = md.day
+            }
+            date = lunarDate
         }
     }
 
     private func syncDateFromLunar() {
-        date = nextOccurrence
-    }
-
-    /// 用当前农历月日找到今年对应的公历日期
-    private var nextOccurrence: Date {
-        let cal = Calendar.current
-        let year = cal.component(.year, from: Date())
-        var start = cal.date(from: DateComponents(year: year, month: 1, day: 1)) ?? Date()
-        // 从今年 1 月 1 日起向后找农历月日匹配的那天
-        for _ in 0..<400 {
-            if let md = AnniversaryUtils.lunarComponents(of: start),
-               md.month == lunarMonth, md.day == lunarDay {
-                return start
-            }
-            guard let next = cal.date(byAdding: .day, value: 1, to: start) else { break }
-            start = next
-        }
-        return date
+        date = lunarDate
     }
 
     private func save() {
         var item = original
         item.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         item.kind = kind
-        item.date = kind == .lunar ? nextOccurrence : date
+        item.date = kind == .lunar ? lunarDate : date
         item.isYearly = isYearly
         item.colorHex = colorHex
         item.symbol = symbol
