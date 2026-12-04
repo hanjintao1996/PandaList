@@ -297,6 +297,9 @@ struct TodoTask: Identifiable, Codable, Hashable {
     }
 
     /// 列表行展示的日期文案
+    /// 没有截止日期就是「长期」任务：不标注时间，也不进今天 / 明天 / 最近 7 天
+    var isLongTerm: Bool { dueDate == nil }
+
     var dueLabel: String? {
         guard let due = dueDate else { return nil }
         let cal = Calendar.current

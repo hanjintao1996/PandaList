@@ -23,6 +23,10 @@ struct TaskListView: View {
         .onChange(of: store.selection) { _ in
             newTaskTitle = ""
         }
+        .onChange(of: store.newTaskToken) { _ in
+            // ⌘N：把焦点放到列表底部的输入框（之前这个 token 没人监听，快捷键是空的）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { addFieldFocused = true }
+        }
     }
 
     // MARK: 顶部
@@ -525,7 +529,7 @@ struct TaskRow: View {
                 setDue(nextMonday(), hasTime: false)
             }
             Divider()
-            Button("清除日期") {
+            Button("长期（不设日期）") {
                 if var t = store.task(with: task.id) {
                     t.dueDate = nil
                     t.hasTime = false

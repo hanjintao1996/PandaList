@@ -656,7 +656,7 @@ final class TaskStore: ObservableObject {
                     guard let d = t.dueDate, !t.isOverdue else { return false }
                     return DateUtils.daysBetweenToday(d) > 7
                 }),
-                ("无日期", { $0.dueDate == nil })
+                ("长期", { $0.dueDate == nil })
             ]
             for (name, predicate) in groups {
                 let group = items.filter(predicate)
@@ -723,7 +723,7 @@ final class TaskStore: ObservableObject {
         }
     }
 
-    /// 在指定象限内新建任务，自动补全该象限的默认优先级与日期
+    /// 在指定象限内新建任务：只补该象限的默认优先级，日期默认留空（长期任务）
     @discardableResult
     func addMatrixTask(_ title: String, in quadrant: Quadrant) -> TodoTask? {
         let parsed = QuickAdd.parse(title)
@@ -742,16 +742,6 @@ final class TaskStore: ObservableObject {
             case .q1, .q2: task.priority = .high
             case .q3: task.priority = .low
             case .q4: break
-            }
-        }
-        if task.dueDate == nil {
-            switch quadrant {
-            case .q1, .q3:
-                task.dueDate = DateUtils.startOfDay(Date())
-            case .q2:
-                task.dueDate = Calendar.current.date(byAdding: .day, value: 3, to: DateUtils.startOfDay(Date()))
-            case .q4:
-                break
             }
         }
 

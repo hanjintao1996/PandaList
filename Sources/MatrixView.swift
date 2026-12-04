@@ -263,14 +263,8 @@ struct MatrixRow: View {
                                 .foregroundColor(Theme.faintText)
                         }
                     }
-                    if task.quadrantOverride != nil {
-                        Image(systemName: "hand.point.up.left")
-                            .scaledFont(7.5)
-                            .foregroundColor(Theme.faintText)
-                            .help("手动指定象限")
-                    }
                 }
-                .opacity(task.dueDate == nil && !task.hasSubtasks && task.quadrantOverride == nil ? 0 : 1)
+                .opacity(task.dueDate == nil && !task.hasSubtasks ? 0 : 1)
             }
 
             Spacer(minLength: 2)

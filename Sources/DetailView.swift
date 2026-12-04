@@ -240,21 +240,32 @@ struct TaskDetailView: View {
                         .foregroundColor(Theme.faintText)
                 }
                 .buttonStyle(.plain)
-                .help("清除日期")
+                .help("改为长期（清除日期）")
             } else {
+                // 长期任务：不设截止日期。点开气泡仍可随时指定具体日期
                 Button {
-                    mutate { $0.dueDate = DateUtils.startOfDay(Date()) }
                     showDatePopover = true
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "plus.circle")
+                    HStack(spacing: 4) {
+                        Image(systemName: "infinity")
                             .scaledFont(9, weight: .semibold)
-                        Text("添加日期")
-                            .scaledFont(12)
+                        Text("长期")
+                            .scaledFont(12, weight: .medium)
+                        Image(systemName: "chevron.down")
+                            .scaledFont(7, weight: .bold)
+                            .opacity(0.55)
                     }
-                    .foregroundColor(Theme.accent)
+                    .foregroundColor(Theme.subtleText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(nsColor: .labelColor).opacity(0.06))
+                    )
                 }
                 .buttonStyle(.plain)
+                .help("长期任务：没有截止日期，不会出现在今天 / 明天 / 最近 7 天里")
+                .popover(isPresented: $showDatePopover, arrowEdge: .bottom) { datePopover }
                 Spacer()
             }
         }
@@ -262,99 +273,7 @@ struct TaskDetailView: View {
     }
 
     private var datePopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            DatePicker("", selection: Binding(
-                get: { task.dueDate ?? Date() },
-                set: { newDate in
-                    mutate { t in
-                        if t.hasTime, let old = t.dueDate {
-                            let time = Calendar.current.dateComponents([.hour, .minute], from: old)
-                            t.dueDate = DateUtils.combine(date: newDate,
-                                                          time: Calendar.current.date(from: time) ?? newDate)
-                        } else {
-                            t.dueDate = DateUtils.startOfDay(newDate)
-                        }
-                    }
-                }),
-                displayedComponents: [.date])
-                .datePickerStyle(.graphical)
-                .labelsHidden()
-                .frame(width: 250)
-
-            Divider()
-
-            Toggle(isOn: Binding(
-                get: { task.hasTime },
-                set: { on in
-                    mutate { t in
-                        guard let due = t.dueDate else { return }
-                        if on {
-                            t.hasTime = true
-                            let nine = Calendar.current.date(from: DateComponents(hour: 9, minute: 0)) ?? due
-                            t.dueDate = DateUtils.combine(date: due, time: nine)
-                        } else {
-                            t.hasTime = false
-                            t.dueDate = DateUtils.startOfDay(due)
-                        }
-                    }
-                })) {
-                Text("包含时间")
-                    .scaledFont(11.5)
-            }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-
-            if task.hasTime {
-                DatePicker("时间", selection: Binding(
-                    get: { task.dueDate ?? Date() },
-                    set: { newTime in
-                        mutate { t in
-                            guard let due = t.dueDate else { return }
-                            t.dueDate = DateUtils.combine(date: due, time: newTime)
-                        }
-                    }),
-                    displayedComponents: [.hourAndMinute])
-                    .datePickerStyle(.stepperField)
-                    .scaledFont(11.5)
-            }
-
-            Divider()
-
-            HStack(spacing: 6) {
-                quickDateButton("今天", days: 0)
-                quickDateButton("明天", days: 1)
-                quickDateButton("下周", days: 7)
-                Spacer()
-            }
-        }
-        .padding(12)
-        .frame(width: 274)
-    }
-
-    private func quickDateButton(_ title: String, days: Int) -> some View {
-        Button {
-            mutate { t in
-                var base = DateUtils.startOfDay(Date())
-                base = Calendar.current.date(byAdding: .day, value: days, to: base) ?? base
-                if t.hasTime, let old = t.dueDate {
-                    let time = Calendar.current.dateComponents([.hour, .minute], from: old)
-                    t.dueDate = DateUtils.combine(date: base, time: Calendar.current.date(from: time) ?? base)
-                } else {
-                    t.dueDate = base
-                }
-            }
-        } label: {
-            Text(title)
-                .scaledFont(10.5)
-                .foregroundColor(Theme.subtleText)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(Color(nsColor: .labelColor).opacity(0.06))
-                )
-        }
-        .buttonStyle(.plain)
+        DueEditorPopover(taskID: taskID)
     }
 
     // MARK: 优先级行
