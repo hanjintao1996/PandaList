@@ -106,6 +106,10 @@ struct TaskListView: View {
                         Button("新建任务") { addFieldFocused = true }
                         Divider()
                     }
+                    if store.selection == .anniversary, store.hasCustomAnniversaryOrder {
+                        Button("改回按天数排序") { store.resetAnniversaryOrder() }
+                        Divider()
+                    }
                     if store.selection != .completed {
                         Button("清空已完成任务") { store.clearCompleted() }
                     }
@@ -160,9 +164,10 @@ struct TaskListView: View {
             return parts.joined(separator: " · ")
         }
         if store.selection == .anniversary {
+            let order = store.hasCustomAnniversaryOrder ? "自定义顺序" : "按天数排序"
             if let up = store.upcomingAnniversary {
                 let tail = up.days == 0 ? "就是今天" : "\(up.days) 天后"
-                return "共 \(store.anniversaries.count) 个 · 最近：\(up.item.title) \(tail)"
+                return "共 \(store.anniversaries.count) 个 · \(order) · 最近：\(up.item.title) \(tail)"
             }
             return "生日、纪念日与倒数的日子"
         }

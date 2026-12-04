@@ -55,6 +55,62 @@ final class TaskStore: ObservableObject {
         return items
     }
 
+    /// 在侧边栏里隐藏的智能清单（存 rawValue）
+    @Published var hiddenSmartItems: [String] = [] {
+        didSet { scheduleSave() }
+    }
+
+    /// 侧边栏里真正要显示的智能清单：先按自定义顺序，再剔除被隐藏的
+    var visibleSmartItems: [SmartItem] {
+        orderedSmartItems.filter { !isSmartItemHidden($0) }
+    }
+
+    func isSmartItemHidden(_ item: SmartItem) -> Bool {
+        hiddenSmartItems.contains(item.rawValue)
+    }
+
+    /// 显示 / 隐藏某个智能清单。至少保留一项，且当前选中的项被隐藏时自动跳到第一项
+    func setSmartItemHidden(_ item: SmartItem, hidden: Bool) {
+        if hidden {
+            guard visibleSmartItems.count > 1 else {
+                showToast("至少保留一项，无法再隐藏")
+                return
+            }
+            if !hiddenSmartItems.contains(item.rawValue) {
+                hiddenSmartItems.append(item.rawValue)
+            }
+            if selection == item.selection {
+                selection = visibleSmartItems.first?.selection ?? .today
+            }
+            showToast("已隐藏「\(item.title)」，可在设置里恢复")
+        } else {
+            hiddenSmartItems.removeAll { $0 == item.rawValue }
+            showToast("已显示「\(item.title)」")
+        }
+    }
+
+    /// 纪念日的手动排序（存 UUID 顺序）。为空表示按剩余天数自动排序。
+    @Published var anniversaryOrder: [UUID] = [] {
+        didSet { scheduleSave() }
+    }
+
+    var hasCustomAnniversaryOrder: Bool { !anniversaryOrder.isEmpty }
+
+    /// 应用拖拽后的顺序；未出现在 ids 里的纪念日按原有相对位置补在末尾
+    func applyAnniversaryOrder(_ ids: [UUID]) {
+        var next = ids
+        for item in anniversaries where !next.contains(item.id) {
+            next.append(item.id)
+        }
+        anniversaryOrder = next
+    }
+
+    func resetAnniversaryOrder() {
+        guard !anniversaryOrder.isEmpty else { return }
+        anniversaryOrder = []
+        showToast("已改回按天数排序")
+    }
+
     /// 把外观设置同步到 AppKit（影响窗口标题栏、侧边栏材质与系统控件配色）
     func applyAppearance() {
         // load() 在 NSApplication 建立之前就会跑，此时 NSApp 为 nil，跳过即可
@@ -115,6 +171,10 @@ final class TaskStore: ObservableObject {
         var anniversaries: [Anniversary]?
         var sidebarOrder: [String]?
         var appearance: String?
+        /// 侧边栏隐藏的智能清单
+        var hiddenSmartItems: [String]?
+        /// 纪念日手动排序（UUID 字符串）
+        var anniversaryOrder: [String]?
     }
 
     func load() {
@@ -133,6 +193,8 @@ final class TaskStore: ObservableObject {
         anniversaries = snapshot.anniversaries ?? TaskStore.defaultAnniversaries()
         sidebarOrder = snapshot.sidebarOrder ?? SmartItem.defaultOrder.map(\.rawValue)
         appearance = snapshot.appearance.flatMap { AppearanceMode(rawValue: $0) } ?? .system
+        hiddenSmartItems = (snapshot.hiddenSmartItems ?? []).filter { SmartItem(rawValue: $0) != nil }
+        anniversaryOrder = (snapshot.anniversaryOrder ?? []).compactMap { UUID(uuidString: $0) }
         if !lists.contains(where: { $0.isInbox }) {
             lists.insert(TaskList(id: TaskList.inboxID, name: "收集箱", colorHex: "6B7280", icon: "tray", isInbox: true), at: 0)
         }
@@ -161,7 +223,9 @@ final class TaskStore: ObservableObject {
                                 fontScale: Double(fontScale),
                                 anniversaries: anniversaries,
                                 sidebarOrder: sidebarOrder,
-                                appearance: appearance.rawValue)
+                                appearance: appearance.rawValue,
+                                hiddenSmartItems: hiddenSmartItems,
+                                anniversaryOrder: anniversaryOrder.map(\.uuidString))
         guard let data = try? JSONEncoder.iso.encode(snapshot) else { return }
         try? data.write(to: storeURL, options: .atomic)
     }
@@ -222,8 +286,19 @@ final class TaskStore: ObservableObject {
     /// 按剩余天数排序（已过期的排在最后）。
     /// 先算一次天数再排序：农历纪念日每次算天数都要向后逐日找月日匹配，
     /// 在比较闭包里反复调用会让排序变成 n·log n 次换算。
+    /// 用户拖拽过卡片后改用手动顺序，未排序到的条目退回天数排序、排在末尾。
     var sortedAnniversaries: [Anniversary] {
         let decorated = anniversaries.map { ($0, AnniversaryUtils.daysRemaining($0)) }
+        if !anniversaryOrder.isEmpty {
+            var rank: [UUID: Int] = [:]
+            for (i, id) in anniversaryOrder.enumerated() { rank[id] = i }
+            return decorated.sorted { a, b in
+                let ra = rank[a.0.id] ?? Int.max
+                let rb = rank[b.0.id] ?? Int.max
+                if ra != rb { return ra < rb }
+                return a.1 < b.1
+            }.map(\.0)
+        }
         return decorated.sorted { a, b in
             let pa = a.1 >= 0
             let pb = b.1 >= 0
@@ -234,8 +309,12 @@ final class TaskStore: ObservableObject {
 
     /// 最近的一个纪念日（用于侧边栏徽标与副标题）
     var upcomingAnniversary: (item: Anniversary, days: Int)? {
-        guard let first = sortedAnniversaries.first else { return nil }
-        return (first, AnniversaryUtils.daysRemaining(first))
+        // 不能用 sortedAnniversaries.first：手动排序后第一张卡片不一定是最近的那个
+        let decorated = anniversaries.map { ($0, AnniversaryUtils.daysRemaining($0)) }
+        if let best = decorated.filter({ $0.1 >= 0 }).min(by: { $0.1 < $1.1 }) {
+            return (best.0, best.1)
+        }
+        return decorated.min(by: { abs($0.1) < abs($1.1) }).map { ($0.0, $0.1) }
     }
 
     // MARK: - 日历

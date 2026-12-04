@@ -18,3 +18,9 @@ DerivedData/
 # 本地配置
 .env
 *.local
+
+# 本地/测试数据：真实数据绝不入库（截图只用代码里的演示种子）
+store.json
+*.store.json
+preview/
+*.preview.json

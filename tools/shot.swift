@@ -7,7 +7,11 @@ import AppKit
 struct Shot {
     static func main() {
         // 使用独立数据目录，渲染过程绝不写用户真实的 store.json
-        setenv("PANDALIST_STORE_DIR", "/tmp/pandalist_preview", 1)
+        let previewDir = "/tmp/pandalist_preview"
+        // 每次运行前清空：截图里的数据只能来自代码里的种子数据。
+        // 否则上一次运行残留（或误拷进来的真实数据）会被渲染进 README 截图并推到 GitHub。
+        try? FileManager.default.removeItem(atPath: previewDir)
+        setenv("PANDALIST_STORE_DIR", previewDir, 1)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let delegate = ShotRunner()

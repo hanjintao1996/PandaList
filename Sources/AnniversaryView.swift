@@ -7,6 +7,10 @@ struct AnniversaryView: View {
 
     @State private var editingItem: Anniversary? = nil
     @State private var isCreating = false
+    /// 正在拖拽的卡片
+    @State private var draggingID: UUID? = nil
+    /// 拖拽中的临时顺序，松手后一次性写回 store
+    @State private var stagedOrder: [UUID]? = nil
 
     var body: some View {
         ScrollView {
@@ -19,6 +23,20 @@ struct AnniversaryView: View {
                         let item = entry.item
                         AnniversaryCard(item: item, days: entry.days, next: entry.next)
                             .onTapGesture { editingItem = item }
+                            .help(store.hasCustomAnniversaryOrder ? "拖动可调整顺序" : "拖动可固定顺序")
+                            .onDrag {
+                                guard !isSearching else { return NSItemProvider() }
+                                withAnimation(.easeOut(duration: 0.1)) {
+                                    draggingID = item.id
+                                    stagedOrder = orderedItems.map(\.id)
+                                }
+                                return NSItemProvider(object: item.id.uuidString as NSString)
+                            }
+                            .onDrop(of: [.text],
+                                    delegate: AnniversaryDropDelegate(targetID: item.id,
+                                                                      dragging: $draggingID,
+                                                                      order: $stagedOrder,
+                                                                      onEnd: commitStagedOrder))
                             .contextMenu {
                                 Button("编辑") { editingItem = item }
                                 if item.isYearly {
@@ -29,6 +47,9 @@ struct AnniversaryView: View {
                                         copy.createdAt = Date()
                                         store.addAnniversary(copy)
                                     }
+                                }
+                                if store.hasCustomAnniversaryOrder {
+                                    Button("改回按天数排序") { store.resetAnniversaryOrder() }
                                 }
                                 Divider()
                                 Button("删除", role: .destructive) {
@@ -59,15 +80,40 @@ struct AnniversaryView: View {
     /// 支持顶部搜索框按名称 / 备注过滤。
     /// 天数与下一次日期在这里一次算好，卡片内部不再重复做农历换算。
     private var entries: [(item: Anniversary, days: Int, next: Date)] {
-        let key = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let base = store.sortedAnniversaries
-        let filtered = key.isEmpty ? base : base.filter {
-            $0.title.lowercased().contains(key) || $0.note.lowercased().contains(key)
-        }
-        return filtered.map { item in
+        orderedItems.map { item in
             let s = AnniversaryUtils.summary(of: item)
             return (item, s.days, s.next)
         }
+    }
+
+    private var isSearching: Bool {
+        !store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 展示顺序：搜索时保持天数顺序（拖拽在搜索中禁用），否则按拖拽后的手动顺序
+    private var orderedItems: [Anniversary] {
+        let key = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var items = store.sortedAnniversaries
+        if !key.isEmpty {
+            items = items.filter {
+                $0.title.lowercased().contains(key) || $0.note.lowercased().contains(key)
+            }
+        }
+        if let staged = stagedOrder, key.isEmpty {
+            var rank: [UUID: Int] = [:]
+            for (i, id) in staged.enumerated() { rank[id] = i }
+            items.sort { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
+        }
+        return items
+    }
+
+    /// 松手后把临时顺序写回 store（一次写入，只触发一次保存与刷新）
+    private func commitStagedOrder() {
+        if let staged = stagedOrder {
+            store.applyAnniversaryOrder(staged)
+        }
+        stagedOrder = nil
+        draggingID = nil
     }
 
     private var addCard: some View {
@@ -515,5 +561,41 @@ struct AnniversaryEditor: View {
             store.showToast("已保存")
         }
         dismiss()
+    }
+}
+
+// MARK: - 卡片拖拽排序
+
+/// 拖拽期间只改本地顺序（视图立即让位），松手时一次性写回 store，
+/// 避免每经过一格就触发一次保存与全量重绘。
+struct AnniversaryDropDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var dragging: UUID?
+    /// 临时顺序（nil 表示当前没有拖拽）
+    @Binding var order: [UUID]?
+    let onEnd: () -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != targetID,
+              var next = order,
+              let from = next.firstIndex(of: dragging),
+              let to = next.firstIndex(of: targetID) else { return }
+        let moved = next.remove(at: from)
+        next.insert(moved, at: min(to, next.count))
+        order = next
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        onEnd()
+        return true
+    }
+
+    func dropExited(info: DropInfo) {
+        // 拖出卡片不做处理，保持在 dropEntered 里累积的顺序
     }
 }

@@ -14,12 +14,12 @@ struct SidebarView: View {
     /// 拖拽过程中的临时顺序：只在松手时一次性写回 store，避免拖动中反复触发全量刷新
     @State private var stagedOrder: [String]? = nil
 
-    /// 拖拽中优先用临时顺序，松手后回落到已保存的顺序
+    /// 拖拽中优先用临时顺序，松手后回落到已保存的顺序；隐藏项不参与显示
     private var displayItems: [SmartItem] {
         let raw = stagedOrder ?? store.sidebarOrder
         var items = raw.compactMap { SmartItem(rawValue: $0) }
         for item in SmartItem.allCases where !items.contains(item) { items.append(item) }
-        return items
+        return items.filter { !store.isSmartItemHidden($0) }
     }
 
     var body: some View {
@@ -122,10 +122,13 @@ struct SidebarView: View {
             .padding(.bottom, 3)
     }
 
-    /// 松手后把临时顺序写回 store（一次写入，只触发一次保存与刷新）
+    /// 松手后把临时顺序写回 store（一次写入，只触发一次保存与刷新）。
+    /// 临时序列里只有可见项，隐藏项按原有相对顺序补在末尾，重新显示时才不会丢顺序。
     private func commitStagedOrder() {
-        if let staged = stagedOrder, staged != store.sidebarOrder {
-            store.sidebarOrder = staged
+        if let staged = stagedOrder {
+            let visibleSet = Set(staged)
+            let merged = staged + store.sidebarOrder.filter { !visibleSet.contains($0) }
+            if merged != store.sidebarOrder { store.sidebarOrder = merged }
         }
         stagedOrder = nil
         draggingItem = nil
@@ -529,6 +532,8 @@ struct SettingsSheet: View {
                     appearanceBlock
                     fontBlock
                     Divider()
+                    sidebarBlock
+                    Divider()
                     startupBlock
                     dataBlock
                 }
@@ -546,7 +551,7 @@ struct SettingsSheet: View {
         }
         // 面板尺寸跟随字号，避免大字号下内容挤成滚动条
         .frame(width: 400 + 30 * (store.fontScale - 1),
-               height: 588 + 70 * (store.fontScale - 1))
+               height: 742 + 225 * (store.fontScale - 1))
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
             login.refresh()
@@ -643,6 +648,60 @@ struct SettingsSheet: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color(nsColor: .controlBackgroundColor))
             )
+        }
+    }
+
+    // MARK: 侧边栏
+
+    private var sidebarBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                blockTitle("侧边栏")
+                Spacer()
+                Text("\(store.visibleSmartItems.count)/\(SmartItem.allCases.count) 显示中")
+                    .scaledFont(10)
+                    .monospacedDigit()
+                    .foregroundColor(Theme.faintText)
+            }
+            Text("点一下即可隐藏或显示某一项")
+                .scaledFont(10)
+                .foregroundColor(Theme.faintText)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76 * store.fontScale), spacing: 6)], alignment: .leading, spacing: 6) {
+                ForEach(store.orderedSmartItems) { item in
+                    let hidden = store.isSmartItemHidden(item)
+                    Button {
+                        store.setSmartItemHidden(item, hidden: !hidden)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: item.icon)
+                                .scaledFont(9, weight: .semibold)
+                                .foregroundColor(hidden ? Theme.faintText : item.color)
+                            Text(item.title)
+                                .scaledFont(10.5)
+                                .foregroundColor(hidden ? Theme.faintText : Color(nsColor: .labelColor))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(hidden ? Color(nsColor: .labelColor).opacity(0.03)
+                                             : item.color.opacity(0.10))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(hidden ? Theme.divider.opacity(0.9) : item.color.opacity(0.28),
+                                              style: StrokeStyle(lineWidth: 0.8, dash: hidden ? [3, 2] : []))
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(hidden ? "点击显示「\(item.title)」" : "点击隐藏「\(item.title)」")
+                }
+            }
         }
     }
 
