@@ -14,8 +14,74 @@ struct CalendarView: View {
             weekdayRow
             Divider().opacity(0.25)
             grid
+            Divider().opacity(0.2)
+            holidayBar
         }
         .padding(.bottom, 10)
+    }
+
+    // MARK: 底部节假日说明
+
+    private var holidayBar: some View {
+        HStack(spacing: 5) {
+            legendBadge("休", isOffDay: true)
+            Text("放假")
+                .scaledFont(9.5)
+                .foregroundColor(Theme.faintText)
+            legendBadge("班", isOffDay: false)
+                .padding(.leading, 6)
+            Text("调休上班")
+                .scaledFont(9.5)
+                .foregroundColor(Theme.faintText)
+
+            Spacer(minLength: 8)
+
+            if store.holidayLoading {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.7)
+                    .frame(height: 12)
+            } else if store.holidayError != nil {
+                Button {
+                    store.ensureHolidays(force: true)
+                } label: {
+                    Text("获取失败，重试")
+                        .scaledFont(9.5)
+                        .foregroundColor(Theme.danger)
+                }
+                .buttonStyle(.plain)
+            } else if let updated = store.holidayUpdatedAt {
+                Text("更新于 \(DateUtils.monthDayString(updated))")
+                    .scaledFont(9)
+                    .foregroundColor(Theme.faintText)
+            }
+
+            Button {
+                store.ensureHolidays(force: true)
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .scaledFont(9, weight: .semibold)
+                    .foregroundColor(Theme.subtleText)
+                    .frame(width: 16, height: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("重新获取国家法定节假日与调休安排（数据来源：国务院办公厅通知）")
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 3)
+        .padding(.bottom, 1)
+    }
+
+    private func legendBadge(_ text: String, isOffDay: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundColor(isOffDay ? .white : Theme.subtleText)
+            .frame(width: 15, height: 15)
+            .background(
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                    .fill(isOffDay ? Theme.danger : Color(nsColor: .labelColor).opacity(0.09))
+            )
     }
 
     // MARK: 顶部工具条
@@ -109,10 +175,12 @@ struct CalendarView: View {
                 ForEach(days, id: \.self) { day in
                     CalendarDayCell(day: day,
                                     tasks: grouped[cal.startOfDay(for: day)] ?? [],
+                                    holiday: store.holiday(on: day),
                                     inMonth: cal.isDate(day, equalTo: store.calendarMonth,
                                                         toGranularity: .month),
                                     isToday: cal.isDateInToday(day),
-                                    showTime: columnWidth >= 132)
+                                    showTime: columnWidth >= 132,
+                                    showHolidayName: cellHeight >= 76)
                         .frame(height: cellHeight)
                 }
             }
@@ -153,9 +221,13 @@ struct CalendarView: View {
 struct CalendarDayCell: View {
     let day: Date
     let tasks: [TodoTask]
+    /// 当天的国家法定节假日安排（放假或调休补班），没有就是 nil
+    var holiday: HolidayDay? = nil
     let inMonth: Bool
     let isToday: Bool
     var showTime: Bool = true
+    /// 格子够高才在日期下面写出节日名，矮格子里只留「休 / 班」角标
+    var showHolidayName: Bool = true
 
     @EnvironmentObject var store: TaskStore
 
@@ -165,7 +237,8 @@ struct CalendarDayCell: View {
     @FocusState private var addFocused: Bool
 
     private var cal: Calendar { Calendar.current }
-    private var maxChips: Int { 4 }
+    /// 有节日名占一行时，任务条少显示一条，避免被裁掉
+    private var maxChips: Int { (showHolidayName && holiday != nil) ? 3 : 4 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -182,6 +255,8 @@ struct CalendarDayCell: View {
                     )
 
                 Spacer(minLength: 0)
+
+                holidayBadge
 
                 if hovering {
                     Button {
@@ -203,6 +278,16 @@ struct CalendarDayCell: View {
                 }
             }
 
+            if showHolidayName, let holiday {
+                Text(holiday.isOffDay ? holiday.name : "调休上班")
+                    .scaledFont(8.5, weight: .medium)
+                    .foregroundColor(holiday.isOffDay ? Theme.danger.opacity(0.92) : Theme.subtleText)
+                    .lineLimit(1)
+                    .padding(.leading, 1)
+                    .opacity(inMonth ? 1 : 0.45)
+                    .help(holiday.note)
+            }
+
             ForEach(tasks.prefix(maxChips)) { task in
                 CalendarTaskChip(task: task,
                                  dimmed: !inMonth,
@@ -219,9 +304,10 @@ struct CalendarDayCell: View {
 
             Spacer(minLength: 0)
         }
+        // 先撑满宽度再内缩：反过来写的话内容会向右溢出 4pt，被 clipped 切掉
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(.horizontal, 4)
         .padding(.vertical, 3)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
         .clipped()
         .background(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -242,9 +328,30 @@ struct CalendarDayCell: View {
         return (weekday == 1 || weekday == 7) ? Theme.subtleText : Color(nsColor: .labelColor)
     }
 
+    /// 「休 / 班」角标：放假日红底，调休上班日浅灰底
+    @ViewBuilder
+    private var holidayBadge: some View {
+        if let holiday {
+            Text(holiday.badge)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(holiday.isOffDay ? .white : Theme.subtleText)
+                .frame(width: 15, height: 15)
+                .background(
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(holiday.isOffDay ? Theme.danger : Color(nsColor: .labelColor).opacity(0.09))
+                )
+                .opacity(inMonth ? 1 : 0.4)
+                .help(holiday.note)
+        }
+    }
+
     private var backgroundFill: Color {
         if isToday { return Theme.accent.opacity(0.06) }
         if !inMonth { return Color(nsColor: .labelColor).opacity(0.03) }
+        // 放假日铺一层很淡的红，整月扫一眼就能看出假期块
+        if let holiday, holiday.isOffDay {
+            return Theme.danger.opacity(!inMonth ? 0.03 : (hovering ? 0.075 : 0.05))
+        }
         if hovering { return Color(nsColor: .labelColor).opacity(0.035) }
         return .clear
     }

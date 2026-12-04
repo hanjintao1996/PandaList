@@ -102,6 +102,12 @@ final class ShotRunner: NSObject, NSApplicationDelegate {
                 self.store.selection = .anniversary
                 self.store.selectedTaskID = nil
             }),
+            // 节假日展示：2 月春节假期与前后补班的周末
+            ("10_calendar_holiday", {
+                self.store.selection = .calendar
+                self.store.calendarMonth = Calendar.current.date(from: DateComponents(year: 2026, month: 2, day: 1)) ?? Date()
+                self.store.selectedTaskID = nil
+            }),
             ("07_matrix_task", {
                 self.store.selection = .matrix
                 self.store.selectedTaskID = self.store.tasks.first(where: { !$0.isCompleted && $0.quadrant == .q2 })?.id

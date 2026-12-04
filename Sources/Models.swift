@@ -510,6 +510,20 @@ enum DateUtils {
         return f.string(from: date)
     }
 
+    /// "2026-02-15"：与 HolidayDay.key 对齐，按日历日而不是时刻，避免时区把日期挪一天
+    static func dayKey(_ date: Date) -> String {
+        dayKeyFormatter.string(from: startOfDay(date))
+    }
+
+    private static let dayKeyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
     static func monthDayString(_ date: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")

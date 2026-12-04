@@ -65,6 +65,79 @@ final class TaskStore: ObservableObject {
         orderedSmartItems.filter { !isSmartItemHidden($0) }
     }
 
+    // MARK: 国家法定节假日
+
+    /// 只存「放假的节日」与「调休补班日」，数据来自国务院办公厅每年发布的节假日安排
+    @Published private(set) var holidays: [HolidayDay] = [] {
+        didSet {
+            holidayIndex = Dictionary(holidays.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+    @Published private(set) var holidayLoading = false
+    @Published private(set) var holidayError: String?
+    /// 最近一次成功更新的时间
+    @Published private(set) var holidayUpdatedAt: Date?
+
+    private var holidayIndex: [String: HolidayDay] = [:]
+    /// 每年最近一次抓取的时间（持久化），避免每次启动都联网
+    private var holidayFetchedAt: [Int: Date] = [:]
+    private var holidayTask: Task<Void, Never>?
+
+    func holiday(on day: Date) -> HolidayDay? {
+        holidayIndex[DateUtils.dayKey(day)]
+    }
+
+    /// 启动时调用：确保今年与明年的安排在手。
+    /// 通知通常在 11 月发布，所以没拿到的年份每天重试一次，拿到后同样每天检查一次是否有修订。
+    func ensureHolidays(force: Bool = false) {
+        guard holidayTask == nil else { return }
+        // 离屏渲染 / 自动化测试时不联网，保证截图内容可复现
+        guard ProcessInfo.processInfo.environment["PANDALIST_OFFLINE"] != "1" else { return }
+
+        let thisYear = Calendar.current.component(.year, from: Date())
+        let targets = [thisYear, thisYear + 1].filter { year in
+            if force { return true }
+            guard let last = holidayFetchedAt[year] else { return true }
+            return Date().timeIntervalSince(last) > 24 * 3600
+        }
+        guard !targets.isEmpty else { return }
+
+        holidayLoading = true
+        holidayError = nil
+        holidayTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var updated = false
+            var attempted = false
+            var failure: String?
+
+            for year in targets {
+                attempted = true
+                do {
+                    let days = try await HolidayService.fetch(year: year)
+                    self.applyHolidays(days, year: year)
+                    updated = true
+                } catch HolidayService.FetchError.notPublished {
+                    // 正常情况：明年的通知还没发布，过一天再问
+                } catch {
+                    failure = "节假日数据获取失败"
+                }
+                self.holidayFetchedAt[year] = Date()
+            }
+
+            if updated { self.holidayUpdatedAt = Date() }
+            self.holidayError = failure
+            self.holidayLoading = false
+            self.holidayTask = nil
+            if attempted { self.saveNow() }
+        }
+    }
+
+    /// 用某一年的最新数据替换该年的旧数据（保留其他年份）
+    private func applyHolidays(_ days: [HolidayDay], year: Int) {
+        let prefix = "\(year)-"
+        holidays = (holidays.filter { !$0.key.hasPrefix(prefix) } + days).sorted { $0.key < $1.key }
+    }
+
     func isSmartItemHidden(_ item: SmartItem) -> Bool {
         hiddenSmartItems.contains(item.rawValue)
     }
@@ -159,6 +232,8 @@ final class TaskStore: ObservableObject {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         storeURL = dir.appendingPathComponent("store.json")
         load()
+        // 启动时补齐今年与明年的国家法定节假日安排（失败不影响使用，日历照常显示）
+        ensureHolidays()
     }
 
     // MARK: 持久化
@@ -175,6 +250,10 @@ final class TaskStore: ObservableObject {
         var hiddenSmartItems: [String]?
         /// 纪念日手动排序（UUID 字符串）
         var anniversaryOrder: [String]?
+        /// 国家法定节假日（放假 + 调休补班）
+        var holidays: [HolidayDay]?
+        /// 每年最近一次抓取时间：年 → 时间戳
+        var holidayFetchedAt: [String: Double]?
     }
 
     func load() {
@@ -195,6 +274,13 @@ final class TaskStore: ObservableObject {
         appearance = snapshot.appearance.flatMap { AppearanceMode(rawValue: $0) } ?? .system
         hiddenSmartItems = (snapshot.hiddenSmartItems ?? []).filter { SmartItem(rawValue: $0) != nil }
         anniversaryOrder = (snapshot.anniversaryOrder ?? []).compactMap { UUID(uuidString: $0) }
+        holidays = snapshot.holidays ?? []
+        var fetched: [Int: Date] = [:]
+        for (key, timestamp) in snapshot.holidayFetchedAt ?? [:] {
+            if let year = Int(key) { fetched[year] = Date(timeIntervalSince1970: timestamp) }
+        }
+        holidayFetchedAt = fetched
+        holidayUpdatedAt = fetched.values.max()
         if !lists.contains(where: { $0.isInbox }) {
             lists.insert(TaskList(id: TaskList.inboxID, name: "收集箱", colorHex: "6B7280", icon: "tray", isInbox: true), at: 0)
         }
@@ -225,7 +311,11 @@ final class TaskStore: ObservableObject {
                                 sidebarOrder: sidebarOrder,
                                 appearance: appearance.rawValue,
                                 hiddenSmartItems: hiddenSmartItems,
-                                anniversaryOrder: anniversaryOrder.map(\.uuidString))
+                                anniversaryOrder: anniversaryOrder.map(\.uuidString),
+                                holidays: holidays,
+                                holidayFetchedAt: Dictionary(uniqueKeysWithValues: holidayFetchedAt.map {
+                                    (String($0.key), $0.value.timeIntervalSince1970)
+                                }))
         guard let data = try? JSONEncoder.iso.encode(snapshot) else { return }
         try? data.write(to: storeURL, options: .atomic)
     }
