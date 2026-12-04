@@ -755,7 +755,23 @@ struct SettingsSheet: View {
                 .scaledFont(9.5)
                 .foregroundColor(Theme.faintText)
                 .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 4) {
+                Text("版本 \(appVersion)")
+                    .scaledFont(9.5)
+                    .foregroundColor(Theme.faintText)
+                    .monospacedDigit()
+                Text("· 更新后若界面没变化，⌘Q 退出再打开即可")
+                    .scaledFont(9.5)
+                    .foregroundColor(Theme.faintText.opacity(0.75))
+            }
         }
+    }
+
+    /// 构建时把提交号写进 CFBundleVersion，界面上能确认装的是哪一版
+    private var appVersion: String {
+        let v = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? ""
+        return v.isEmpty || v == "1" ? "开发版" : v
     }
 
     private func blockTitle(_ text: String) -> some View {
